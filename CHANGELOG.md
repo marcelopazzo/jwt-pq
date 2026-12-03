@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation now tracks [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) (published May 2026, formerly `draft-ietf-cose-dilithium`) and [RFC 9881](https://datatracker.ietf.org/doc/rfc9881/). `SPEC.md` records two known divergences, both limited to private-key serialization: JWK `priv` carries the expanded private key where RFC 9964 requires the 32-byte seed, and PKCS#8 private PEMs carry the expanded key without the inner DER encoding RFC 9881 defines. Signatures, public keys, public JWKs, and thumbprints conform. This documentation update itself changes no behaviour
+- README and `SPEC.md` now state that the hybrid `EdDSA+ML-DSA-*` mode is specific to jwt-pq and experimental, and the README no longer claims interop coverage beyond what the workflow tests (ML-DSA-65); the IETF hybrid format (`draft-ietf-jose-pq-composite-sigs`) uses different `alg` names and a different construction
+
 ### Security
 
 - **Documentation fix — action required if you copied the JWKS consumer example.** The README and YARD examples for resolving a verification key by `kid` passed `algorithms: [header["alg"]]` to `JWT.decode`, taking the allowed algorithm from the unverified token header. With that pattern a forged token carrying `"alg": "none"`, a known `kid`, and no signature decodes successfully. The examples now pin the algorithm to the resolved key (`algorithms: [key.algorithm]`; for a `HybridKey`, use `key.hybrid_algorithm`). The library code itself was not affected: decoding with a pinned algorithm list always rejected such tokens. If your code uses the old form, change it to `key.algorithm` or an explicit allow-list

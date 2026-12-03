@@ -2,7 +2,7 @@
 # frozen_string_literal: true
 
 # Generate an ML-DSA-65 keypair with jwt-pq, export it as a JWK
-# (draft-ietf-cose-dilithium / kty=AKP), sign a fixed message, and
+# (RFC 9964 / kty=AKP), sign a fixed message, and
 # write jwk.json + msg + sig for Python to verify after parsing the JWK.
 
 require "jwt/pq"

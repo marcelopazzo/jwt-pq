@@ -27,7 +27,7 @@ module JWT
   #   decoded, _header = JWT.decode(token, key, true, algorithms: ["ML-DSA-65"])
   #
   # @see https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf FIPS 204 (ML-DSA)
-  # @see https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/ draft-ietf-cose-dilithium
+  # @see https://datatracker.ietf.org/doc/rfc9964/ RFC 9964 (ML-DSA for JOSE and COSE)
   module PQ
     # Whether the `ed25519` (or `jwt-eddsa`) gem is available for hybrid mode.
     #
