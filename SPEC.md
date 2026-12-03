@@ -25,8 +25,23 @@ work on hybrids is
 (an active Internet-Draft, revision 07 at the time of this review), which
 defines different `alg` names (for example `ML-DSA-44-Ed25519`) and a
 different signature construction. Tokens signed with `EdDSA+ML-DSA-*`
-verify only with jwt-pq; treat hybrid mode as experimental and expect it
-to change when that draft is published.
+verify only where the verifier implements this format (jwt-pq does;
+other JWT libraries do not); treat hybrid mode as experimental. The existing
+format will not change: if that draft is published, its algorithms will
+be added under their own `alg` names and `EdDSA+ML-DSA-*` will be
+deprecated (see the compatibility policy below).
+
+The two halves of a hybrid signature sign the same JWS signing input,
+so each half is also a valid signature under its component key. The
+signed header still carries the hybrid `alg`. A token cut down to one
+half is therefore rejected by a plain `EdDSA` or `ML-DSA-*` verifier
+that does not allow the hybrid `alg`, and by a hybrid verifier that
+requires both halves to verify, as jwt-pq does. It passes only a
+verifier that ignores `alg`, or one that accepts the hybrid `alg` but
+checks only one half. The
+component keys of a `HybridKey` must still not be trusted on their own
+for plain `EdDSA` or `ML-DSA-*`: a verifier that does so accepts tokens
+forged by breaking that one algorithm.
 
 ## What matches the specs
 
@@ -105,8 +120,11 @@ that introduced it.
 The ML-DSA wire format is now fixed by RFC 9964, so the `alg`, `kty`,
 and `pub` values jwt-pq emits are stable. Changes are still expected in
 two places: closing the private-key divergences above, and the hybrid
-mode, which will follow `draft-ietf-jose-pq-composite-sigs` once it
-settles. Our policy for those changes:
+mode. Once `draft-ietf-jose-pq-composite-sigs` settles, its algorithms
+will be added under their own `alg` names next to `EdDSA+ML-DSA-*`,
+whose format stays as it is and which will then be deprecated. Removing
+a deprecated algorithm is a breaking change and ships under the same
+rules. Our policy for those changes:
 
 1. **Pre-1.0 (current).** A breaking change in a tracked draft that requires
    a wire-format change — renamed `kty`, renamed `alg`, field moved to
@@ -135,6 +153,16 @@ settles. Our policy for those changes:
    `alg`, `kty`, or `pub` values jwt-pq already emitted. The exception
    is private-key serialization, where jwt-pq has not yet moved to the
    RFC encodings — see "Known divergences" above.)
+
+5. **Hybrid mode.** Rule 4 does not apply to `EdDSA+ML-DSA-*`: it is
+   jwt-pq's own format, not an earlier revision of
+   `draft-ietf-jose-pq-composite-sigs`, so it is never renamed or
+   re-encoded. The draft's algorithms are added under their own `alg`
+   names, and `EdDSA+ML-DSA-*` is deprecated in that same release.
+   Throughout the deprecation, existing hybrid tokens keep verifying with
+   their existing keys. Support is removed no earlier than the next
+   breaking release after the deprecation: a minor pre-1.0, a major
+   post-1.0.
 
 ## Reporting divergences
 

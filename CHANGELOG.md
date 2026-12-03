@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `304 Not Modified` now only revalidates the entry whose `ETag` was sent. If that entry was dropped by `Loader#clear` during the request, or replaced by a set that has itself expired, the document is fetched again in full; a 304 for an entry cached without an `ETag` is an error (#93)
 - An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#90)
 
+### Security
+
+- README, `SECURITY.md` and `SPEC.md` now state that the component keys of a `HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification, and must not be published in a JWKS: a verifier that trusts a component key by itself loses the protection of the other algorithm. README, `SPEC.md` and `MIGRATING.md` also now say the existing hybrid format will not change: algorithms from `draft-ietf-jose-pq-composite-sigs` would be added under their own `alg` names (#89)
+
 ## [0.6.2] - 2026-12-03
 
 ### Added
@@ -41,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Documentation fix — action required if you copied the JWKS consumer example.** The README and YARD examples for resolving a verification key by `kid` passed `algorithms: [header["alg"]]` to `JWT.decode`, taking the allowed algorithm from the unverified token header. With that pattern a forged token carrying `"alg": "none"`, a known `kid`, and no signature decodes successfully. The examples now pin the algorithm to the resolved key (`algorithms: [key.algorithm]`; for a `HybridKey`, use `key.hybrid_algorithm`). The library code itself was not affected: decoding with a pinned algorithm list always rejected such tokens. If your code uses the old form, change it to `key.algorithm` or an explicit allow-list (#79)
-- The `ML-DSA-*` and `EdDSA+ML-DSA-*` algorithms now require the token's `alg` to match the key's parameter set. Previously an ML-DSA-65 key would sign a token labelled `ML-DSA-44` (and verify one), so a token could claim a parameter set it did not use. Signing with a mismatched key now raises `JWT::EncodeError`; on verification a mismatched key simply does not verify, so `JWT.decode` raises `JWT::VerificationError` unless another supplied key matches. Verifying against several keys or several allowed algorithms keeps working: each key is only tried under its own parameter set (#79)
+- **Documentation fix — action required if you copied the JWKS consumer example.** The README and YARD examples for resolving a verification key by `kid` passed `algorithms: [header["alg"]]` to `JWT.decode`, taking the allowed algorithm from the unverified token header. With that pattern a forged token carrying `"alg": "none"`, a known `kid`, and no signature decodes successfully. The examples now pin the algorithm to the resolved key (`algorithms: [key.algorithm]`; for a `HybridKey`, use `key.hybrid_algorithm`). The library code itself was not affected: decoding with a pinned algorithm list always rejected such tokens. If your code uses the old form, change it to `key.algorithm` or an explicit allow-list (#79, [GHSA-9w94-vggq-2h3j](https://github.com/marcelopazzo/jwt-pq/security/advisories/GHSA-9w94-vggq-2h3j))
+- The `ML-DSA-*` and `EdDSA+ML-DSA-*` algorithms now require the token's `alg` to match the key's parameter set. Previously an ML-DSA-65 key would sign a token labelled `ML-DSA-44` (and verify one), so a token could claim a parameter set it did not use. Signing with a mismatched key now raises `JWT::EncodeError`; on verification a mismatched key simply does not verify, so `JWT.decode` raises `JWT::VerificationError` unless another supplied key matches. Verifying against several keys or several allowed algorithms keeps working: each key is only tried under its own parameter set (#79, [GHSA-56cm-7pgf-xqgv](https://github.com/marcelopazzo/jwt-pq/security/advisories/GHSA-56cm-7pgf-xqgv))
 
 ### Dependencies
 
