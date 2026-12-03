@@ -422,6 +422,60 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(JWT::PQ::JWKSFetchError)
     end
 
+    it "treats a refresh claim that was never released as abandoned after the retry interval" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      # A claim left behind by a thread that no longer exists, as in a forked worker.
+      loader.send(:claim_refresh, url, 3900)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+      advance(described_class::STALE_RETRY_INTERVAL)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      # Prime, then one refresh once the abandoned claim had expired.
+      expect(loader).to have_received(:perform_request).twice
+    end
+
+    it "gives a strict caller its own previous set, not one another caller imported leniently" do
+      first = prime_cache(stale_if_error: 3600, strict: true)
+      advance(301)
+      mixed = JSON.generate(keys: [JWT::PQ::JWK.new(JWT::PQ::Key.generate(:ml_dsa_44)).export,
+                                   { kty: "RSA", n: "AQAB", e: "AQAB" }])
+      errors = []
+      allow(loader).to receive(:perform_request) do |*_args, &block|
+        # A lenient caller stores the same document while this request is open.
+        allow(loader).to receive(:perform_request).and_yield(ok(body: mixed))
+        loader.fetch(url, cache_ttl: 300)
+        block.call(ok(body: mixed))
+      end
+
+      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, strict: true, on_stale: ->(e, _) { errors << e })
+
+      expect(result).to equal(first)
+      expect(errors.first).to be_a(JWT::PQ::KeyError)
+    end
+
+    it "fetches the document in full when the cache was cleared during a 304 revalidation" do
+      first = prime_cache
+      advance(301)
+      allow(loader).to receive(:perform_request) do |*_args, &block|
+        loader.clear
+        allow(loader).to receive(:perform_request).and_yield(ok(body: jwks_json))
+        block.call(not_modified)
+      end
+
+      result = loader.fetch(url, cache_ttl: 300)
+
+      expect(result).not_to equal(first)
+      expect(loader).to have_received(:perform_request).with(anything, nil, anything, anything).at_least(:once)
+    end
+
+    it "accepts a fractional stale_if_error" do
+      first = prime_cache(stale_if_error: 0.5)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 0.5)).to equal(first)
+    end
+
     it "lets the next caller refresh once an in-flight refresh has finished" do
       prime_cache(stale_if_error: 3600)
       advance(301)
