@@ -258,7 +258,7 @@ jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum sign
 - [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/) — Fully-Specified Algorithms for JOSE and COSE *(published October 2025)*
 - [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) — ML-DSA itself *(final)*
 
-Signatures, public keys, public JWKs, and thumbprints conform to RFC 9964. Private-key serialization (JWK `priv` and PKCS#8 PEM) does not yet: jwt-pq stores the expanded private key where the RFCs specify the 32-byte seed, so private keys exported by jwt-pq should only be re-imported by jwt-pq.
+Signatures, public keys, public JWKs, and thumbprints conform to RFC 9964. Private-key serialization (JWK `priv` and PKCS#8 PEM) does not yet. A private JWK's `priv` holds the expanded private key, where RFC 9964 requires the 32-byte seed. A private PEM holds the expanded key too, which RFC 9881 permits, but without the inner DER encoding the RFC defines. Private keys exported by jwt-pq should therefore only be re-imported by jwt-pq.
 
 See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the hybrid-mode convention, and the compatibility policy.
 

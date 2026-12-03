@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Documentation now tracks [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) (published May 2026, formerly `draft-ietf-cose-dilithium`) and [RFC 9881](https://datatracker.ietf.org/doc/rfc9881/). `SPEC.md` records two known divergences, both limited to private-key serialization: JWK `priv` and PKCS#8 private PEMs carry the expanded private key where the RFCs specify the 32-byte seed encoding. Signatures, public keys, public JWKs, and thumbprints conform. This documentation update itself changes no behaviour
+- Documentation now tracks [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) (published May 2026, formerly `draft-ietf-cose-dilithium`) and [RFC 9881](https://datatracker.ietf.org/doc/rfc9881/). `SPEC.md` records two known divergences, both limited to private-key serialization: JWK `priv` carries the expanded private key where RFC 9964 requires the 32-byte seed, and PKCS#8 private PEMs carry the expanded key without the inner DER encoding RFC 9881 defines. Signatures, public keys, public JWKs, and thumbprints conform. This documentation update itself changes no behaviour
 - README and `SPEC.md` now state that the hybrid `EdDSA+ML-DSA-*` mode is specific to jwt-pq and experimental, and the README no longer claims interop coverage beyond what the workflow tests (ML-DSA-65); the IETF hybrid format (`draft-ietf-jose-pq-composite-sigs`) uses different `alg` names and a different construction
 
 ### Security
