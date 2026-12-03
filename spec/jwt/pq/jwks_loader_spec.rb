@@ -306,17 +306,93 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(JWT::PQ::JWKSFetchError)
     end
 
-    it "does not serve stale keys for an invalid URL" do
-      prime_cache(stale_if_error: 3600)
+    it "does not serve a cached http:// set to a caller that did not allow http" do
+      http_url = "http://issuer.example/jwks.json"
+      loader.fetch(http_url, allow_http: true, cache_ttl: 300, stale_if_error: 3600)
       advance(301)
+      stub_http(server_error)
 
-      expect { loader.fetch("ftp://issuer.example/jwks", stale_if_error: 3600) }
-        .to raise_error(JWT::PQ::JWKSFetchError)
+      expect { loader.fetch(http_url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(JWT::PQ::JWKSFetchError, /non-HTTPS/)
     end
 
     it "rejects a negative stale_if_error" do
       expect { loader.fetch(url, stale_if_error: -1) }
         .to raise_error(ArgumentError, /stale_if_error/)
+    end
+
+    it "rejects a nil stale_if_error with ArgumentError" do
+      expect { loader.fetch(url, stale_if_error: nil) }
+        .to raise_error(ArgumentError, /stale_if_error/)
+    end
+
+    [Errno::ECONNRESET, Errno::ETIMEDOUT, Errno::EPIPE, EOFError, Net::HTTPBadResponse].each do |error_class|
+      it "serves the cached set when the connection fails with #{error_class}" do
+        first = prime_cache(stale_if_error: 3600)
+        advance(301)
+        allow(loader).to receive(:perform_request).and_raise(error_class)
+
+        expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+      end
+    end
+
+    it "serves the cached set when strict: rejects the refreshed document" do
+      first = prime_cache(stale_if_error: 3600, strict: true)
+      advance(301)
+      mixed = JSON.generate(keys: [JWT::PQ::JWK.new(key).export, { kty: "RSA", n: "AQAB", e: "AQAB" }])
+      stub_http(ok(body: mixed))
+      errors = []
+
+      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, strict: true, on_stale: ->(e, _) { errors << e })
+
+      expect(result).to equal(first)
+      expect(errors.first).to be_a(JWT::PQ::KeyError)
+    end
+
+    it "still returns the stale set when on_stale raises" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+
+      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise "metrics down" })
+
+      expect(result).to equal(first)
+    end
+
+    it "lets only one caller probe the endpoint while a refresh is in flight" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      during_probe = nil
+      allow(loader).to receive(:perform_request) do
+        # A second caller arrives while the first request is still open.
+        during_probe = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+        raise Net::ReadTimeout
+      end
+
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      expect(during_probe).to equal(first)
+      # One request primed the cache; the nested caller made none.
+      expect(loader).to have_received(:perform_request).twice
+    end
+
+    it "returns the newer set if another caller refreshed while this refresh was failing" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      rotated = JWT::PQ::Key.generate(:ml_dsa_44)
+      rotated_json = JWT::PQ::JWKSet.new([rotated]).to_json
+      calls = []
+      allow(loader).to receive(:perform_request) do
+        # Another caller, with no stale window, refreshes successfully first.
+        allow(loader).to receive(:perform_request).and_yield(ok(body: rotated_json))
+        loader.fetch(url, cache_ttl: 300)
+        raise Net::ReadTimeout
+      end
+
+      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*args) { calls << args })
+
+      expect(result[rotated.jwk_thumbprint]).not_to be_nil
+      expect(calls).to be_empty
     end
 
     it "does not retry the endpoint for a short period after a failed refresh" do

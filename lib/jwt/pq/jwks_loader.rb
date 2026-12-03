@@ -44,12 +44,13 @@ module JWT
         DEFAULT_OPEN_TIMEOUT = 5
         DEFAULT_MAX_BODY_BYTES = 1_048_576
 
-        # Seconds to wait before retrying the endpoint after a failed
-        # refresh that was answered from the stale cache. Keeps an outage
-        # from costing every request a full timeout.
+        # Minimum seconds between refresh attempts while an expired set is
+        # being served under `stale_if_error:`. One caller probes the
+        # endpoint; the others get the stale set at once, so an outage
+        # does not cost every request a full timeout.
         STALE_RETRY_INTERVAL = 30
 
-        CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :failed_at)
+        CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at)
         private_constant :CacheEntry
 
         # @return [Loader] a process-global loader whose cache is shared
@@ -93,9 +94,12 @@ module JWT
         # @param stale_if_error [Integer] seconds past `cache_ttl` during
         #   which the last good set is returned if the refresh fails
         #   (network error, timeout, non-2xx response, redirect, oversized
-        #   or malformed body). Default: 0, which raises on a failed
-        #   refresh. While a stale set is being served, the endpoint is
-        #   retried at most every {STALE_RETRY_INTERVAL} seconds.
+        #   or malformed body, or a body rejected by `strict: true`).
+        #   Default: 0, which raises on a failed refresh. While a stale
+        #   set is being served, the endpoint is retried at most every
+        #   {STALE_RETRY_INTERVAL} seconds; callers that arrive between
+        #   attempts, or while one is in flight, get the stale set
+        #   without a request.
         #
         #   **Security trade-off.** A key the issuer has removed from its
         #   JWKS stays trusted for up to `cache_ttl + stale_if_error`
@@ -104,12 +108,16 @@ module JWT
         # @param on_stale [#call, nil] called as `on_stale.call(error, age)`
         #   each time a refresh fails and the stale set is returned
         #   instead; `age` is the seconds since the set was last fetched
-        #   or revalidated. Use it to log or count the event. Default: nil.
+        #   or revalidated. Use it to log or count the event. An exception
+        #   raised by the callback is ignored, so that a failing logger or
+        #   metrics client cannot turn the fallback into an error.
+        #   Default: nil.
         # @return [JWKSet] the parsed set of verification keys.
         # @raise [JWKSFetchError] on network error, timeout, non-2xx
         #   response, oversized body, redirect, or non-HTTPS URL.
         # @raise [KeyError] if the fetched body is not a valid JWKS.
-        # @raise [ArgumentError] if `stale_if_error` is negative.
+        # @raise [ArgumentError] if `stale_if_error` is not a non-negative
+        #   number.
         def fetch(url, # rubocop:disable Metrics/ParameterLists
                   cache_ttl: DEFAULT_CACHE_TTL,
                   timeout: DEFAULT_TIMEOUT,
@@ -119,23 +127,19 @@ module JWT
                   strict: false,
                   stale_if_error: 0,
                   on_stale: nil)
-          raise ArgumentError, "stale_if_error must not be negative" if stale_if_error.negative?
-
+          stale_until = stale_deadline(cache_ttl, stale_if_error)
           uri = validate_uri!(url, allow_http: allow_http)
 
           fresh = fresh_entry(url, cache_ttl)
           return fresh.jwks if fresh
 
-          existing = @mutex.synchronize { @cache[url] }
-          stale_until = cache_ttl + stale_if_error
-          return existing.jwks if backing_off?(existing, stale_until, stale_if_error)
+          existing, wait = claim_refresh(url, stale_until)
+          return existing.jwks if wait
 
           begin
             refresh(url, uri, existing, strict, timeout, open_timeout, max_body_bytes)
           rescue JWKSFetchError, KeyError => e
-            raise unless usable_stale?(existing, stale_until, stale_if_error)
-
-            serve_stale(existing, e, on_stale)
+            stale_fallback(url, existing, stale_until, e, on_stale) or raise
           end
         end
 
@@ -181,7 +185,7 @@ module JWT
           if result[:not_modified] && existing
             @mutex.synchronize do
               existing.fetched_at = now
-              existing.failed_at = nil
+              existing.attempted_at = nil
             end
             existing.jwks
           else
@@ -193,31 +197,57 @@ module JWT
           end
         end
 
-        # True if the entry is expired but still inside the window in
-        # which the caller accepts it after a failed refresh.
-        def usable_stale?(entry, stale_until, stale_if_error)
-          return false unless entry && stale_if_error.positive?
+        # Age in seconds up to which an expired set may still be served
+        # after a failed refresh, or nil if the caller did not opt in.
+        def stale_deadline(cache_ttl, stale_if_error)
+          valid = stale_if_error.is_a?(Numeric) && !stale_if_error.negative?
+          raise ArgumentError, "stale_if_error must be a non-negative number of seconds" unless valid
 
-          @mutex.synchronize { (now - entry.fetched_at) < stale_until }
+          cache_ttl + stale_if_error if stale_if_error.positive?
         end
 
-        # True if a recent refresh already failed, so the endpoint should
-        # not be tried again yet.
-        def backing_off?(entry, stale_until, stale_if_error)
-          return false unless usable_stale?(entry, stale_until, stale_if_error)
-
+        # Look up the cached entry and decide whether this caller should
+        # refresh it. Inside the stale window only one refresh attempt is
+        # made per STALE_RETRY_INTERVAL: the caller that claims it gets
+        # `[entry, false]`, and callers arriving before the interval is
+        # over get `[entry, true]` and use the stale set as it is.
+        def claim_refresh(url, stale_until)
           @mutex.synchronize do
-            entry.failed_at && (now - entry.failed_at) < STALE_RETRY_INTERVAL
+            entry = @cache[url]
+            next [entry, false] unless entry && within_stale_window?(entry, stale_until)
+
+            attempted = entry.attempted_at
+            next [entry, true] if attempted && (now - attempted) < STALE_RETRY_INTERVAL
+
+            entry.attempted_at = now
+            [entry, false]
           end
         end
 
-        def serve_stale(entry, error, on_stale)
+        def within_stale_window?(entry, stale_until)
+          !stale_until.nil? && (now - entry.fetched_at) < stale_until
+        end
+
+        # After a failed refresh: the set to return instead of raising,
+        # or nil if there is none. If another caller has stored a newer
+        # entry in the meantime, that one is returned and nothing is
+        # reported.
+        def stale_fallback(url, existing, stale_until, error, on_stale)
           age = @mutex.synchronize do
-            entry.failed_at = now
-            now - entry.fetched_at
+            current = @cache[url]
+            return current.jwks if current && !current.equal?(existing)
+            return nil unless existing && within_stale_window?(existing, stale_until)
+
+            now - existing.fetched_at
           end
+          notify_stale(on_stale, error, age)
+          existing.jwks
+        end
+
+        def notify_stale(on_stale, error, age)
           on_stale&.call(error, age)
-          entry.jwks
+        rescue StandardError
+          nil
         end
 
         def do_http_get(uri, etag, timeout, open_timeout, max_body_bytes)
@@ -226,10 +256,10 @@ module JWT
             result = handle_response(response, max_body_bytes)
           end
           result
-        rescue Net::OpenTimeout, Net::ReadTimeout => e
+        rescue Timeout::Error => e
           raise JWKSFetchError, "Timeout fetching JWKS from #{uri}: #{e.message}"
-        rescue SocketError, Errno::ECONNREFUSED, Errno::EHOSTUNREACH,
-               Errno::ENETUNREACH, OpenSSL::SSL::SSLError => e
+        rescue SocketError, SystemCallError, IOError, OpenSSL::SSL::SSLError,
+               Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
           raise JWKSFetchError, "Network error fetching JWKS from #{uri}: #{e.message}"
         end
 
