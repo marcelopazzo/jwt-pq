@@ -110,8 +110,18 @@ issuer. Each key is verified only under its own algorithm, and the
 locally configured classical keys are checked first, so existing tokens
 never depend on fetching the JWKS.
 
+Before deploying, look at the tokens you issue today. Keep their `kid`
+values exactly as they are in the `CLASSICAL` table. If they carry no
+`kid` at all, they must still verify after this change: map them
+explicitly to one key and one algorithm, as `CLASSICAL_WITHOUT_KID` does
+below, and remove that mapping once those tokens have expired.
+
 ```ruby
+# Your current keys, under the exact `kid` values your issuer already emits.
 CLASSICAL = { "rsa-2024" => { key: rsa_public_key, algorithm: "RS256" } }.freeze
+
+# Only if your issuer signs tokens without a `kid` today; otherwise nil.
+CLASSICAL_WITHOUT_KID = { key: rsa_public_key, algorithm: "RS256" }.freeze
 
 def pq_keys
   JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
@@ -121,9 +131,11 @@ def verify(token)
   _payload, header = JWT.decode(token, nil, false) # unverified: only `kid` is read
   kid = header["kid"]
 
-  if (classical = CLASSICAL[kid])
+  classical = kid ? CLASSICAL[kid] : CLASSICAL_WITHOUT_KID
+
+  if classical
     JWT.decode(token, classical[:key], true, algorithms: [classical[:algorithm]])
-  elsif (pq_key = pq_keys[kid])
+  elsif kid && (pq_key = pq_keys[kid])
     JWT.decode(token, pq_key, true, algorithms: [pq_key.algorithm])
   else
     raise JWT::DecodeError, "unknown kid"
