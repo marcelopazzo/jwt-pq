@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#88)
+
 ### Fixed
 
 - An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#90)
