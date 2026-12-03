@@ -14,6 +14,11 @@ RSpec.describe JWT::PQ::LibOQS do
       expect(described_class.lib_path).to eq("/custom/liboqs.dylib")
     end
 
+    it "uses a nonblank OQS_LIB verbatim, including surrounding whitespace" do
+      ENV["OQS_LIB"] = " build/liboqs.so "
+      expect(described_class.lib_path).to eq(" build/liboqs.so ")
+    end
+
     it "ignores an empty OQS_LIB and uses the vendored library" do
       ENV["OQS_LIB"] = ""
       allow(described_class).to receive(:vendored_lib_path).and_return("/vendored/liboqs.dylib")

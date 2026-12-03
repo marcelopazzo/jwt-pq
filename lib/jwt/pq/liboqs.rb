@@ -27,10 +27,11 @@ module JWT
 
       # The path given in OQS_LIB, or nil. An empty or whitespace-only
       # value (an unset variable interpolated in a script, a compose entry
-      # with no value) is treated as unset.
+      # with no value) is treated as unset. A nonblank value is used
+      # verbatim: whitespace is only stripped to decide whether it is blank.
       def self.explicit_lib_path
-        explicit = ENV.fetch("OQS_LIB", "").strip
-        explicit unless explicit.empty?
+        explicit = ENV.fetch("OQS_LIB", nil)
+        explicit unless explicit.nil? || explicit.strip.empty?
       end
       private_class_method :explicit_lib_path
 
