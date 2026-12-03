@@ -236,10 +236,12 @@ JWT::PQ::JWKSet.fetch(url,
 The stale set is returned when the refresh fails for any reason: a
 network error, a timeout, a non-2xx response, or a body that is not a
 valid JWKS (including one rejected by `strict: true`). `on_stale` is
-called once per failed refresh; an exception it raises is ignored. The
-endpoint is retried at most every 30 seconds while it is failing, by one
-caller at a time, and everyone else gets the stale set without waiting.
-Past `cache_ttl + stale_if_error` the error is raised as before.
+called once per failed refresh; an exception it raises is reported with
+`warn` and otherwise ignored. After a fetch error the endpoint is not
+tried again for 30 seconds, and only one caller refreshes at a time:
+callers that arrive during the pause or while a refresh is in flight get
+the stale set without waiting. Past `cache_ttl + stale_if_error` the
+error is raised as before.
 
 > [!NOTE]
 > This trades revocation speed for availability: a key the issuer has

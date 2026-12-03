@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and the endpoint is retried at most every 30 seconds. `on_stale:` is called with the error and the set's age each time that happens. Off by default, so existing callers see no change (#93)
+- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and after a fetch error the endpoint is not tried again for 30 seconds. `on_stale:` is called with the error and the set's age each time that happens. Off by default, so existing callers see no change (#93)
 
 ### Changed
 
-- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream and malformed HTTP responses. These previously escaped as raw `Errno::*`, `EOFError` or `Net::*` exceptions (#93)
+- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and non-TLS OpenSSL errors. These previously escaped as raw `Errno::*`, `EOFError`, `Net::*`, `Zlib::*` or `OpenSSL::*` exceptions (#93)
 
 ### Fixed
 

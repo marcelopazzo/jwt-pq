@@ -326,7 +326,8 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(ArgumentError, /stale_if_error/)
     end
 
-    [Errno::ECONNRESET, Errno::ETIMEDOUT, Errno::EPIPE, EOFError, Net::HTTPBadResponse].each do |error_class|
+    [Errno::ECONNRESET, Errno::ETIMEDOUT, Errno::EPIPE, EOFError, Net::HTTPBadResponse,
+     Zlib::DataError, OpenSSL::OpenSSLError].each do |error_class|
       it "serves the cached set when the connection fails with #{error_class}" do
         first = prime_cache(stale_if_error: 3600)
         advance(301)
@@ -349,14 +350,86 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       expect(errors.first).to be_a(JWT::PQ::KeyError)
     end
 
-    it "still returns the stale set when on_stale raises" do
+    it "still returns the stale set when on_stale raises, and warns about it" do
       first = prime_cache(stale_if_error: 3600)
       advance(301)
       stub_http(server_error)
+      result = nil
 
-      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise "metrics down" })
+      expect do
+        result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise "metrics down" })
+      end.to output(/on_stale callback raised RuntimeError: metrics down/).to_stderr
 
       expect(result).to equal(first)
+    end
+
+    it "warns when on_stale takes the wrong number of arguments" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(error) { error }) }
+        .to output(/on_stale callback raised ArgumentError/).to_stderr
+    end
+
+    it "rejects an on_stale that is not callable" do
+      expect { loader.fetch(url, stale_if_error: 3600, on_stale: :log) }
+        .to raise_error(ArgumentError, /on_stale/)
+    end
+
+    it "rejects a NaN stale_if_error" do
+      expect { loader.fetch(url, stale_if_error: Float::NAN) }
+        .to raise_error(ArgumentError, /stale_if_error/)
+    end
+
+    it "does not pause other callers after a failure that was specific to one caller" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      mixed = JSON.generate(keys: [JWT::PQ::JWK.new(key).export, { kty: "RSA", n: "AQAB", e: "AQAB" }])
+      stub_http(ok(body: mixed))
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, strict: true)
+
+      # A lenient caller right afterwards still refreshes, and succeeds.
+      lenient = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      # Prime, the strict caller's refresh, and the lenient caller's refresh.
+      expect(loader).to have_received(:perform_request).exactly(3).times
+      expect(lenient.size).to eq(1)
+    end
+
+    it "does not hand another caller's newer set to a caller that did not opt in" do
+      prime_cache
+      advance(301)
+      rotated_json = JWT::PQ::JWKSet.new([JWT::PQ::Key.generate(:ml_dsa_44)]).to_json
+      allow(loader).to receive(:perform_request) do
+        allow(loader).to receive(:perform_request).and_yield(ok(body: rotated_json))
+        loader.fetch(url, cache_ttl: 300)
+        raise Net::ReadTimeout
+      end
+
+      expect { loader.fetch(url, cache_ttl: 300) }.to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "does not serve a set that was cleared while the refresh was in flight" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request) do
+        loader.clear
+        raise Net::ReadTimeout
+      end
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "lets the next caller refresh once an in-flight refresh has finished" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+      loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+
+      # Prime plus two revalidations: a successful refresh leaves no pause behind.
+      expect(loader).to have_received(:perform_request).exactly(3).times
     end
 
     it "lets only one caller probe the endpoint while a refresh is in flight" do
