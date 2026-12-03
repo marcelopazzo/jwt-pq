@@ -24,8 +24,15 @@ work on hybrids is
 (an active Internet-Draft, revision 07 at the time of this review), which
 defines different `alg` names (for example `ML-DSA-44-Ed25519`) and a
 different signature construction. Tokens signed with `EdDSA+ML-DSA-*`
-verify only with jwt-pq; treat hybrid mode as experimental and expect it
-to change when that draft is published.
+verify only with jwt-pq; treat hybrid mode as experimental. The existing
+format will not change: if that draft is published, its algorithms will
+be added under their own `alg` names and `EdDSA+ML-DSA-*` will be
+deprecated under the compatibility policy below.
+
+The two halves of a hybrid signature sign the same JWS signing input
+with no domain separation, so each half is also a valid standalone
+signature under its component key. The component keys of a `HybridKey`
+must not be trusted on their own for plain `EdDSA` or `ML-DSA-*`.
 
 ## What matches the specs
 

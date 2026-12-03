@@ -289,7 +289,19 @@ parameter set to pick for which requirement.
 
 The hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
 
-The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: hybrid tokens verify only with this gem. The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental — it will change to follow that draft. If you need interoperability today, use plain `ML-DSA-*`.
+The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: hybrid tokens verify only with this gem. The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental. The existing `EdDSA+ML-DSA-*` format will not change; if the draft is published, its algorithms will be added under their own `alg` names and this mode will be deprecated. If you need interoperability today, use plain `ML-DSA-*`.
+
+### Do not reuse the component keys
+
+A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid standalone signature under its own component key. jwt-pq rejects a token cut down to one part, because the signed header still says `EdDSA+ML-DSA-*` and under that algorithm both parts must verify.
+
+That protection depends on the keys being used only for hybrid tokens:
+
+- Do not publish or trust the Ed25519 or ML-DSA key of a `HybridKey` as a standalone `EdDSA` or `ML-DSA-*` verification key, in a JWKS or anywhere else.
+- Generate separate keys if you also issue plain `EdDSA` or `ML-DSA-*` tokens.
+- Pin the algorithm on verification: `algorithms: [key.hybrid_algorithm]`.
+
+A verifier that trusts a component key on its own accepts a token signed by that algorithm alone, which removes the defense-in-depth the hybrid mode is for.
 
 ## Correctness
 
