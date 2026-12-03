@@ -138,20 +138,27 @@ module JWT
       # Both are `attr_reader`-backed and hand out the internal String by
       # reference, so we must zero both in place — wiping only `@seed`
       # leaves the first 32 bytes of `@keypair` holding the seed until GC.
+      # Both are overwritten in place; a frozen String cannot be, and is
+      # dropped without being wiped.
       #
       # @return [true]
       def destroy!
         @op_mutex.synchronize do
           @ml_dsa_key.destroy!
           if @ed25519_signing_key
-            seed = @ed25519_signing_key.to_bytes
-            seed.replace("\0" * seed.bytesize)
-            keypair = @ed25519_signing_key.keypair
-            keypair.replace("\0" * keypair.bytesize)
+            wipe!(@ed25519_signing_key.to_bytes)
+            wipe!(@ed25519_signing_key.keypair)
             @ed25519_signing_key = nil
           end
         end
         true
+      end
+
+      # HybridKeys cannot be copied with `dup` or `clone`: a copy would
+      # share both component keys, so destroying either one would wipe
+      # the other's key material.
+      def initialize_copy(_source)
+        raise TypeError, "#{self.class} cannot be copied with dup or clone; build a new key instead"
       end
 
       # @return [String] short diagnostic string — never contains key material.
@@ -174,6 +181,15 @@ module JWT
 
       def require_eddsa_dependency!
         self.class.send(:require_eddsa_dependency!)
+      end
+
+      # Overwrite a String's bytes with zeros in place. String#replace
+      # would swap in a new buffer and release the old one to the
+      # allocator with the key bytes still in it.
+      def wipe!(string)
+        return if string.nil? || string.frozen?
+
+        string.bytesize.times { |i| string.setbyte(i, 0) }
       end
     end
   end

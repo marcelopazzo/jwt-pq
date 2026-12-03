@@ -125,5 +125,28 @@ RSpec.describe JWT::PQ::HybridKey do
       expect(keypair_ref).to eq("\0" * 64)
       expect(ed_sk.keypair).to eq("\0" * 64)
     end
+
+    # String#replace would release the old buffer with the seed still in
+    # it; the bytes must be overwritten where they are.
+    it "overwrites the Ed25519 seed and keypair without moving them" do
+      ed_sk = Ed25519::SigningKey.generate
+      hybrid = described_class.new(ed25519: ed_sk, ml_dsa: JWT::PQ::Key.generate(:ml_dsa_44))
+      strings = [ed_sk.to_bytes, ed_sk.keypair]
+      addresses = strings.map { |s| [s].pack("p").unpack1("J") }
+
+      hybrid.destroy!
+
+      expect(strings.map { |s| [s].pack("p").unpack1("J") }).to eq(addresses)
+      expect(strings.map { |s| s.bytes.uniq }).to eq([[0], [0]])
+    end
+  end
+
+  describe "#dup and #clone" do
+    it "refuse to copy a hybrid key, which would share its component keys" do
+      key = described_class.generate(:ml_dsa_44)
+
+      expect { key.dup }.to raise_error(TypeError, /cannot be copied/)
+      expect { key.clone }.to raise_error(TypeError, /cannot be copied/)
+    end
   end
 end

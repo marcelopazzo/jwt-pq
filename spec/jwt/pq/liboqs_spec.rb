@@ -148,4 +148,44 @@ RSpec.describe JWT::PQ::LibOQS do
       expect(load_with("")).to start_with("LOADED")
     end
   end
+
+  describe "seeded key generation binding" do
+    it "is bound for the pinned liboqs version" do
+      skip "not the bundled liboqs" unless described_class.bundled?
+
+      expect(described_class.OQS_version).to eq("0.16.0")
+      %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].each do |alg|
+        expect(described_class.seed_keypair_function(alg)).to eq(:"PQCP_MLDSA_NATIVE_MLDSA#{alg[-2, 2]}_C_keypair_internal")
+      end
+    end
+
+    it "has been checked against the liboqs version the gem builds" do
+      extconf = File.read(File.expand_path("../../../ext/jwt/pq/extconf.rb", __dir__))
+      pinned = extconf[/^LIBOQS_VERSION = "([^"]+)"/, 1]
+
+      expect(described_class::SEED_KEYPAIR_LIBOQS_VERSIONS).to include(pinned),
+                                                               "bumping liboqs: run the keyGen KATs and add #{pinned} " \
+                                                               "to LibOQS::SEED_KEYPAIR_LIBOQS_VERSIONS"
+    end
+
+    it "is not bound for a liboqs version it was not checked against" do
+      script = <<~SCRIPT
+        require "ffi"
+        module FFI::Library
+          alias_method :orig_attach_function, :attach_function
+          def attach_function(name, *args)
+            return orig_attach_function(name, *args) unless name == :OQS_version
+
+            define_singleton_method(:OQS_version) { "9.9.9" }
+          end
+        end
+        require "jwt/pq"
+        print JWT::PQ::MlDsa.new("ML-DSA-44").seed_keypair_available?
+      SCRIPT
+      out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+      expect(status).to be_success, out
+      expect(out).to eq("false")
+    end
+  end
 end

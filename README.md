@@ -53,6 +53,10 @@ bundle config build.jwt-pq --use-system-libraries
 
 You can also point to a specific library with `OQS_LIB=/path/to/liboqs.dylib`.
 
+A system or `OQS_LIB` library may not export the function jwt-pq uses
+to derive keys from a seed; `Key.from_seed` then raises
+`JWT::PQ::LiboqsError`. See [Keys from a seed](#keys-from-a-seed).
+
 ## Usage
 
 ### Basic ML-DSA signing
@@ -76,6 +80,36 @@ decoded.first # => { "sub" => "1234" }
 pub_key = JWT::PQ::Key.from_public_key("ML-DSA-65", key.public_key)
 JWT.decode(token, pub_key, true, algorithms: ["ML-DSA-65"])
 ```
+
+### Keys from a seed
+
+Every ML-DSA key pair is derived from a 32-byte seed (FIPS 204 `ξ`), and
+the same seed always gives the same key pair. Storing the seed is the
+most compact way to keep a private key: 32 bytes instead of 2,560 to
+4,896.
+
+```ruby
+key = JWT::PQ::Key.generate(:ml_dsa_65)
+seed = key.seed                     # 32 bytes; store it like a private key
+
+restored = JWT::PQ::Key.from_seed(:ml_dsa_65, seed)
+restored.public_key == key.public_key   # => true
+```
+
+`Key#seed` is nil for keys built from an expanded private key (a PEM or
+JWK `priv` written by jwt-pq so far), because the expanded key cannot be
+turned back into a seed. `Key#destroy!` zeroes the seed along with the
+private key.
+
+Treat the seed with the same care as the private key (RFC 9964 §7.1),
+and do not reuse the same 32 bytes as the seed of another key, for
+example an Ed25519 key: derive separate seeds for separate keys.
+
+Seeded key generation is not part of liboqs's public API, so jwt-pq
+binds the internal function of the liboqs version it bundles.
+`Key.from_seed` raises `JWT::PQ::LiboqsError` with a system or `OQS_LIB`
+library that does not export it, and `Key.generate` then falls back to
+liboqs's own key generation (with `Key#seed` nil).
 
 ### Hybrid EdDSA + ML-DSA
 

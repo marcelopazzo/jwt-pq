@@ -100,6 +100,21 @@ RSpec.describe JWT::PQ::MlDsa do
     end
   end
 
+  describe "#keypair_from_seed", :seed_keygen do
+    let(:ml_dsa) { described_class.new("ML-DSA-44") }
+
+    [16, 31, 33].each do |size|
+      it "rejects a #{size}-byte seed instead of padding or truncating it" do
+        expect { ml_dsa.keypair_from_seed("\x01" * size) }
+          .to raise_error(JWT::PQ::KeyError, /expected 32 bytes/)
+      end
+    end
+
+    it "rejects a seed that is not a String" do
+      expect { ml_dsa.keypair_from_seed(nil) }.to raise_error(JWT::PQ::KeyError)
+    end
+  end
+
   describe ".new" do
     it "raises UnsupportedAlgorithmError for unknown algorithm" do
       expect { described_class.new("ML-DSA-999") }.to raise_error(

@@ -125,6 +125,202 @@ RSpec.describe JWT::PQ::Key do
       pub_key = described_class.from_public_key(:ml_dsa_44, key.public_key)
       expect(pub_key.destroy!).to be true
     end
+
+    # String#replace would release the old buffer with the key still in
+    # it; the bytes must be overwritten where they are.
+    it "overwrites the private key and the seed in place", :seed_keygen do
+      private_key = key.private_key
+      seed = key.instance_variable_get(:@seed)
+      addresses = [private_key, seed].map { |s| [s].pack("p").unpack1("J") }
+
+      key.destroy!
+
+      expect([private_key, seed].map { |s| [s].pack("p").unpack1("J") }).to eq(addresses)
+      expect(private_key.bytes.uniq).to eq([0])
+      expect(seed.bytes.uniq).to eq([0])
+      expect(key.seed).to be_nil
+    end
+
+    it "drops a frozen private key it cannot overwrite" do
+      frozen = key.private_key.dup.freeze
+      frozen_key = described_class.new(algorithm: :ml_dsa_44, public_key: key.public_key, private_key: frozen)
+
+      expect(frozen_key.destroy!).to be true
+      expect(frozen_key).not_to be_private
+    end
+  end
+
+  describe ".from_seed", :seed_keygen do
+    let(:seed) { SecureRandom.random_bytes(32) }
+
+    it "derives the same keypair every time for the same seed" do
+      a = described_class.from_seed(:ml_dsa_65, seed)
+      b = described_class.from_seed(:ml_dsa_65, seed)
+
+      expect(a.public_key).to eq(b.public_key)
+      expect(a.private_key).to eq(b.private_key)
+      expect(a.seed).to eq(seed)
+    end
+
+    it "derives different keys for different parameter sets" do
+      expect(described_class.from_seed(:ml_dsa_44, seed).public_key.bytesize).to eq(1312)
+      expect(described_class.from_seed(:ml_dsa_87, seed).public_key.bytesize).to eq(2592)
+    end
+
+    it "signs tokens that verify under the derived public key" do
+      key = described_class.from_seed(:ml_dsa_44, seed)
+      verifier = described_class.from_public_key(:ml_dsa_44, key.public_key)
+      token = JWT.encode({ "sub" => "x" }, key, "ML-DSA-44")
+
+      expect(JWT.decode(token, verifier, true, algorithms: ["ML-DSA-44"]).first).to eq("sub" => "x")
+    end
+
+    it "keeps its own binary copy of the seed" do
+      caller_seed = seed.dup.force_encoding(Encoding::UTF_8)
+      key = described_class.from_seed(:ml_dsa_44, caller_seed)
+      expected = caller_seed.b
+      caller_seed.bytesize.times { |i| caller_seed.setbyte(i, 0) }
+
+      expect(key.seed).to eq(expected)
+      expect(key.seed.encoding).to eq(Encoding::BINARY)
+    end
+
+    it "accepts the canonical algorithm name" do
+      expect(described_class.from_seed("ML-DSA-65", seed).algorithm).to eq("ML-DSA-65")
+    end
+
+    [31, 33, 0, 64].each do |size|
+      it "rejects a #{size}-byte seed" do
+        expect { described_class.from_seed(:ml_dsa_44, "\x01" * size) }
+          .to raise_error(JWT::PQ::KeyError, /expected 32 bytes, got #{size} bytes/)
+      end
+    end
+
+    it "rejects a seed that is not a String" do
+      expect { described_class.from_seed(:ml_dsa_44, nil) }.to raise_error(JWT::PQ::KeyError, /got NilClass/)
+      expect { described_class.from_seed(:ml_dsa_44, [0] * 32) }.to raise_error(JWT::PQ::KeyError, /got Array/)
+    end
+
+    it "rejects an unknown algorithm before looking at the seed" do
+      expect { described_class.from_seed("ML-DSA-99", "x") }.to raise_error(JWT::PQ::UnsupportedAlgorithmError)
+    end
+
+    it "never shows the seed in inspect" do
+      key = described_class.from_seed(:ml_dsa_44, seed)
+
+      expect(key.inspect).not_to include(seed.unpack1("H*"))
+      expect(key.inspect).to eq("#<JWT::PQ::Key algorithm=ML-DSA-44 private=true>")
+    end
+
+    it "raises LiboqsError when the loaded liboqs cannot derive keys from a seed" do
+      allow(JWT::PQ::LibOQS).to receive(:seed_keypair_function).and_return(nil)
+
+      expect { described_class.from_seed(:ml_dsa_44, seed) }
+        .to raise_error(JWT::PQ::LiboqsError, /does not export seeded key generation for ML-DSA-44/)
+    end
+  end
+
+  describe ".generate" do
+    it "wipes its own copy of the random seed", :seed_keygen do
+      captured = nil
+      allow(SecureRandom).to(receive(:random_bytes).and_wrap_original { |m, n| captured = m.call(n) })
+
+      key = described_class.generate(:ml_dsa_44)
+
+      expect(captured.bytes.uniq).to eq([0])
+      expect(key.seed.bytes.uniq).not_to eq([0])
+    end
+  end
+
+  describe ".seed_finalizer_for (GC safety net)" do
+    it "returns a proc that zeroes the seed String" do
+      seed = "\x01".b * 32
+      described_class.send(:seed_finalizer_for, seed).call
+
+      expect(seed.bytes.uniq).to eq([0])
+    end
+  end
+
+  describe "#seed copies" do
+    it "returns a new copy on each call, which destroy! leaves alone", :seed_keygen do
+      key = described_class.generate(:ml_dsa_44)
+      copy = key.seed
+      original = copy.dup
+
+      expect(key.seed).not_to equal(copy)
+      key.destroy!
+
+      expect(copy).to eq(original)
+    end
+  end
+
+  describe "#dup and #clone" do
+    it "refuse to copy a key, which would share its secret buffers" do
+      key = described_class.generate(:ml_dsa_44)
+
+      expect { key.dup }.to raise_error(TypeError, /cannot be copied/)
+      expect { key.clone }.to raise_error(TypeError, /cannot be copied/)
+    end
+
+    it "leave the original working after the discarded copies are garbage collected" do
+      key = described_class.generate(:ml_dsa_44)
+      seed = key.seed
+      20.times { key.dup rescue nil } # rubocop:disable Style/RescueModifier
+      3.times { GC.start(full_mark: true, immediate_sweep: true) }
+
+      verifier = described_class.from_public_key(:ml_dsa_44, key.public_key)
+      expect(verifier.verify("m", key.sign("m"))).to be true
+      expect(key.seed).to eq(seed)
+    end
+
+    it "suggest from_seed, which builds an independent key", :seed_keygen do
+      key = described_class.generate(:ml_dsa_44)
+      copy = described_class.from_seed(key.algorithm, key.seed)
+
+      key.destroy!
+
+      verifier = described_class.from_public_key(:ml_dsa_44, copy.public_key)
+      expect(verifier.verify("m", copy.sign("m"))).to be true
+    end
+  end
+
+  describe "#seed" do
+    it "is the seed of a generated key, which from_seed turns back into the same key", :seed_keygen do
+      key = described_class.generate(:ml_dsa_65)
+      restored = described_class.from_seed(:ml_dsa_65, key.seed)
+
+      expect(key.seed.bytesize).to eq(32)
+      expect(restored.public_key).to eq(key.public_key)
+      expect(restored.private_key).to eq(key.private_key)
+    end
+
+    it "is nil for a key built from an expanded private key" do
+      generated = described_class.generate(:ml_dsa_44)
+      key = described_class.new(algorithm: :ml_dsa_44, public_key: generated.public_key,
+                                private_key: generated.private_key)
+
+      expect(key.seed).to be_nil
+      expect(key).to be_private
+    end
+
+    it "is nil for a public-only key" do
+      public_key = described_class.generate(:ml_dsa_44).public_key
+
+      expect(described_class.from_public_key(:ml_dsa_44, public_key).seed).to be_nil
+    end
+
+    it "is nil for a key restored from a private PEM" do
+      expect(described_class.from_pem(described_class.generate(:ml_dsa_44).private_to_pem).seed).to be_nil
+    end
+
+    it "is nil for a generated key when the loaded liboqs cannot derive keys from a seed" do
+      allow(JWT::PQ::LibOQS).to receive(:seed_keypair_function).and_return(nil)
+      key = described_class.generate(:ml_dsa_44)
+
+      expect(key.seed).to be_nil
+      expect(key).to be_private
+      expect(key.verify("m", key.sign("m"))).to be true
+    end
   end
 
   describe ".finalizer_for (GC safety net)" do
