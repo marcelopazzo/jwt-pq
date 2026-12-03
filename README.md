@@ -241,11 +241,15 @@ for a 118-byte claims set and a 43-character `kid`, in bytes:
 | ML-DSA-65 | 4,412 | 4,667 | 4,689 | 4,789 | 2,695 |
 | ML-DSA-87 | 6,170 | 6,425 | 6,447 | 6,546 | 3,548 |
 
-To estimate your own tokens, take a current token and add the difference
-between your target row and your current algorithm's row in the Token
-column (for example, RS256 to ML-DSA-65 adds 4,075 bytes). A hybrid
-token is about 120 bytes larger than the plain ML-DSA one. Every byte of
-claims costs 4/3 bytes after base64url encoding.
+To estimate your own tokens, take a current token, subtract the length
+of its signature (the part after the last dot) and add the Signature
+column for your target, plus a few bytes for the longer `alg` value. For
+the algorithms in the table this is the difference between the two rows
+of the Token column: RS256 with a 2048-bit key to ML-DSA-65 adds 4,075
+bytes. Other key sizes and algorithms (RS256 with a 4096-bit key, ES384,
+PS256) have different signature lengths, so use the general rule for
+those. A hybrid token is about 120 bytes larger than the plain ML-DSA
+one. Every byte of claims costs 4/3 bytes after base64url encoding.
 
 Where the token travels decides whether it fits. The headroom figures
 below are for plain ML-DSA tokens; subtract about 120 bytes for hybrid.
@@ -255,16 +259,19 @@ below are for plain ML-DSA tokens; subtract about 120 bytes for hybrid.
   `4 8k`). All three parameter sets fit for a small token, but ML-DSA-87
   leaves only about 1,700 bytes on that line, which is roughly 1,300
   bytes of extra claims, so tokens with many claims or scopes can cross
-  the limit. Check every hop: load balancer, proxy and application
-  server.
+  the limit. Some servers and load balancers instead cap the whole
+  header block at a similar size (Tomcat's `maxHttpHeaderSize`, for
+  example); there, cookies, `User-Agent` and forwarding headers come out
+  of the same budget as the token. Check every hop: load balancer, proxy
+  and application server.
 - **URLs.** The request line is subject to the same kind of limit, and
   browsers, CDNs and access logs truncate or reject long URLs earlier.
   Do not put ML-DSA tokens in query strings.
-- **Cookies.** Browsers cap a cookie at about 4,096 bytes including its
-  name and attributes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and
-  ML-DSA-44 leaves about 600 bytes, so it only fits with a small claims
-  set. Keep the token server-side and put a session identifier in the
-  cookie.
+- **Cookies.** Browsers cap a cookie's name and value together at about
+  4,096 bytes. ML-DSA-65 and ML-DSA-87 tokens do not fit. ML-DSA-44
+  leaves about 600 bytes, which is roughly 450 bytes of extra claims
+  less the cookie's name, so it only fits with a small claims set. Keep
+  the token server-side and put a session identifier in the cookie.
 - **JWKS documents.** Each ML-DSA public JWK is 1,842 to 3,548 bytes,
   against under 200 bytes for an Ed25519 one. `JWKSet.fetch` caps the
   response body at 1,048,576 bytes by default, which holds about 295
@@ -275,7 +282,8 @@ below are for plain ML-DSA tokens; subtract about 120 bytes for hybrid.
 The steps between parameter sets are large (1,185 bytes from ML-DSA-44
 to ML-DSA-65, and 1,758 more to ML-DSA-87), so choosing one is a
 trade-off between security level and these transport limits, not only
-CPU time. [MIGRATING.md](MIGRATING.md) covers the choice in more detail.
+CPU time. [MIGRATING.md](MIGRATING.md) has a short table of which
+parameter set to pick for which requirement.
 
 ## Hybrid mode details
 

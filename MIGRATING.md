@@ -41,8 +41,8 @@ any conforming library. The hybrid `EdDSA+ML-DSA-*` mode is specific to
 jwt-pq and will change to follow the IETF's hybrid format once that is
 published (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md)).
 
-**Check that your tokens still fit.** ML-DSA signatures are large. The
-same 118-byte claims set, with a 43-character `kid`, produces:
+**Check that your tokens still fit.** ML-DSA signatures are large. A
+118-byte claims set with a 43-character `kid` produces, per algorithm:
 
 | Algorithm | Token size (bytes) |
 |---|---|
@@ -54,8 +54,8 @@ same 118-byte claims set, with a 43-character `kid`, produces:
 
 Things that commonly break:
 
-- **Cookies.** Browsers cap a cookie at about 4,096 bytes, counting its
-  name and attributes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and an
+- **Cookies.** Browsers cap a cookie's name and value together at about
+  4,096 bytes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and an
   ML-DSA-44 token fits only with a very small payload. For all three,
   keep the token server-side and put a session identifier in the cookie
   instead.
