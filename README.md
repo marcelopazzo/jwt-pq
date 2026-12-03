@@ -15,6 +15,13 @@ Post-quantum JWT signatures for Ruby. Adds **ML-DSA** (FIPS 204) support to the 
 - PEM serialization (SPKI / PKCS#8) via [pqc_asn1](https://github.com/msuliq/pqc_asn1)
 - JWK export/import with RFC 7638 thumbprints
 
+## Migrating from RS256, ES256 or EdDSA
+
+See [MIGRATING.md](MIGRATING.md) for a step-by-step rollout that keeps
+existing tokens working: choosing a parameter set, checking token size
+against cookie and header limits, publishing a mixed JWKS, and verifying
+classical and ML-DSA tokens side by side until the old key is retired.
+
 ## Requirements
 
 - Ruby >= 3.2

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MIGRATING.md`: a step-by-step guide for moving from RS256/ES256/EdDSA to ML-DSA without a flag day — parameter-set choice, token-size pitfalls (cookies, header limits), a mixed classical + ML-DSA JWKS, side-by-side verification with the algorithm pinned per key, and retiring the classical key
+
 ### Changed
 
 - Documentation now tracks [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) (published May 2026, formerly `draft-ietf-cose-dilithium`) and [RFC 9881](https://datatracker.ietf.org/doc/rfc9881/). `SPEC.md` records two known divergences, both limited to private-key serialization: JWK `priv` carries the expanded private key where RFC 9964 requires the 32-byte seed, and PKCS#8 private PEMs carry the expanded key without the inner DER encoding RFC 9881 defines. Signatures, public keys, public JWKs, and thumbprints conform. This documentation update itself changes no behaviour

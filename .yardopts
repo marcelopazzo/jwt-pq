@@ -1,6 +1,6 @@
 --markup markdown
 --readme README.md
---files CHANGELOG.md,SECURITY.md
+--files CHANGELOG.md,SECURITY.md,MIGRATING.md
 --output-dir doc
 --no-private
 --protected
