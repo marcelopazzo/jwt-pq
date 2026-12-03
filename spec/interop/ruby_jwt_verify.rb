@@ -8,7 +8,6 @@
 # compute the same RFC 7638 thumbprint.
 
 require "jwt/pq"
-require "base64"
 require "json"
 require_relative "common"
 
@@ -21,24 +20,17 @@ end
 # Swap the payload for another one, keeping the header and signature.
 def tamper(token)
   header, _payload, signature = token.split(".")
-  forged = Base64.urlsafe_encode64(JSON.generate("sub" => "attacker", "exp" => Time.now.to_i + 600), padding: false)
+  forged = JWT::Base64.url_encode(JSON.generate("sub" => "attacker", "exp" => Time.now.to_i + 600))
   [header, forged, signature].join(".")
 end
 
-# True only if the token got as far as the signature check and failed it.
+# True only if the token got as far as the signature check and failed
+# it. Any other error (an expired token, a refused `alg`, a malformed
+# token) propagates, so a negative case cannot pass for the wrong reason.
 def signature_rejected?(token, key, algorithm)
   JWT.decode(token, key, true, algorithms: [algorithm])
   false
 rescue JWT::VerificationError
-  true
-end
-
-# True if a token is refused when offered a key of another parameter
-# set, with the token's own `alg` allowed.
-def wrong_key_rejected?(token, key, algorithm)
-  JWT.decode(token, key, true, algorithms: [algorithm])
-  false
-rescue JWT::DecodeError
   true
 end
 
@@ -69,7 +61,8 @@ cases.each do |name, data|
     next if other_name == name
 
     other_key = JWT::PQ::JWK.import(other.fetch("jwk"))
-    unless wrong_key_rejected?(data["token"], other_key, name)
+    # A key of another parameter set, with the token's own `alg` allowed.
+    unless signature_rejected?(data["token"], other_key, name)
       interop_fail("#{name}: token was accepted with a #{other_name} key")
     end
   end
