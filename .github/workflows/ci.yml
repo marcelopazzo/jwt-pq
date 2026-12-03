@@ -61,6 +61,39 @@ jobs:
         if: matrix.ruby == '3.4' && matrix.os == 'ubuntu-latest'
         run: bundle exec yard doc --no-output --fail-on-warning
 
+  ruby-jwt:
+    # The AKP JWK class plugs into ruby-jwt's JWK registry, whose behaviour
+    # changed across 3.x (JWT::JWK::Set skips unsupported keys from 3.3;
+    # Token#sign! resolves JWKs from 3.2). Run the suite on the oldest and
+    # newest supported releases.
+    name: ruby-jwt ${{ matrix.jwt }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        jwt: ["3_0", "latest"]
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/gemfiles/jwt_${{ matrix.jwt }}.gemfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Compile vendored liboqs
+        run: bundle exec rake compile
+
+      - name: Show resolved ruby-jwt
+        run: bundle exec ruby -e 'require "jwt"; puts "ruby-jwt #{JWT.gem_version}"'
+
+      - name: Run tests
+        run: bundle exec rspec
+
   smoke:
     name: Smoke test
     runs-on: ubuntu-24.04

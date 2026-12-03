@@ -1,0 +1,18 @@
+# frozen_string_literal: true
+
+# The test suite against the newest ruby-jwt 3.x (see the ruby-jwt job in
+# .github/workflows/ci.yml). Run with:
+#   BUNDLE_GEMFILE=gemfiles/jwt_latest.gemfile bundle exec rspec
+
+source "https://rubygems.org"
+
+gemspec path: ".."
+
+gem "jwt", "~> 3.3"
+
+gem "rake"
+gem "rspec", "~> 3.13"
+
+gem "jwt-eddsa", ">= 1.0"
+gem "simplecov", require: false
+gem "simplecov-cobertura", require: false

@@ -1,0 +1,224 @@
+# frozen_string_literal: true
+
+module JWT
+  module PQ
+    class JWK
+      # ruby-jwt JWK class for ML-DSA keys (`kty: "AKP"`, RFC 9964).
+      #
+      # Subclassing `JWT::JWK::KeyBase` registers it with ruby-jwt, so ML-DSA
+      # keys work through ruby-jwt's own JWK API, next to RSA, EC and (with
+      # jwt-eddsa) OKP keys:
+      #
+      # - `JWT::JWK.new(pq_key, params)` and `JWT::JWK.import(hash)`
+      # - `JWT::JWK::Set`, including mixed sets
+      # - `JWT.decode(token, nil, true, algorithms: [...], jwks: set)`
+      #
+      # {JWT::PQ::JWK} remains the codec underneath: this class keeps the JWK
+      # members as given, and builds the {JWT::PQ::Key} on first use of
+      # {#verify_key} or {#signing_key}.
+      #
+      # @example A mixed JWKS for a migration
+      #   set = JWT::JWK::Set.new([JWT::JWK.new(ml_dsa_key), JWT::JWK.new(rsa_key)])
+      #   JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: set)
+      class AKP < ::JWT::JWK::KeyBase
+        KTY = "AKP"
+        KTYS = [KTY, JWT::PQ::Key, self].freeze
+
+        # Members that define the key: they come from the key material and
+        # cannot be set or overridden through params or `[]=`.
+        KEY_MEMBERS = %i[kty alg pub priv].freeze
+
+        # @param key [JWT::PQ::Key, Hash, JWT::JWK::KeyBase] the key, or its
+        #   JWK members (string or symbol keys).
+        # @param params [Hash, String, nil] extra JWK members such as `kid`
+        #   or `use`; a String is taken as the `kid`. `alg` may restate the
+        #   key's algorithm; `kty`, `pub` and `priv` cannot be given.
+        # @param options [Hash] ruby-jwt options, e.g. `kid_generator`.
+        # @raise [JWT::JWKError] for invalid members or conflicting params.
+        def initialize(key, params = nil, options = {})
+          params ||= {}
+          params = { kid: params } if params.is_a?(String)
+          params = params.transform_keys(&:to_sym)
+
+          key_params = extract_key_params(key)
+          check_jwk_params!(key_params, params)
+          super(options, key_params.merge(params))
+        end
+
+        # @return [JWT::PQ::Key] the public key, built on first use.
+        # @raise [JWT::JWKError] if `pub` is not a valid key for `alg`.
+        def verify_key
+          @verify_key ||= build_key(include_private: false)
+        end
+
+        # @return [JWT::PQ::Key, nil] the private key, built on first use,
+        #   or nil for a public JWK.
+        # @raise [JWT::JWKError] if `priv` is invalid or does not match `pub`.
+        def signing_key
+          @signing_key ||= (build_key(include_private: true) if private?)
+        end
+
+        # Verify with this JWK. A malformed JWK cannot have signed anything:
+        # return false, so ruby-jwt goes on to the next candidate key.
+        #
+        # @return [Boolean]
+        def verify(**kwargs)
+          super
+        rescue ::JWT::JWKError
+          false
+        end
+
+        # The JWK members, as a frozen copy: change descriptive members with
+        # `[]=`, which guards the key members.
+        #
+        # @return [Hash{Symbol=>String}]
+        def parameters
+          @parameters.dup.freeze
+        end
+
+        # @return [Boolean] true when the JWK carries a private key.
+        def private?
+          !self[:priv].nil? || !@held_signing_key.nil?
+        end
+
+        # The required members, over which the RFC 7638 thumbprint is taken
+        # (RFC 9964 §6).
+        #
+        # @return [Hash{Symbol=>String}]
+        def members
+          { alg: self[:alg], kty: KTY, pub: self[:pub] }
+        end
+
+        # @return [String] the RFC 7638 thumbprint, the default `kid`.
+        def key_digest
+          ::JWT::JWK::Thumbprint.new(self).to_s
+        end
+
+        # @param options [Hash] `include_private: true` adds `priv`.
+        # @return [Hash{Symbol=>String}] the JWK members.
+        # @raise [JWT::JWKError] if `include_private: true` is asked of a
+        #   private key that has no seed, including one imported from a
+        #   pre-0.8.0 expanded `priv` (see {JWT::PQ::JWK#export}).
+        def export(options = {})
+          exported = @parameters.clone
+          exported.delete(:priv)
+          return exported unless options[:include_private] == true && private?
+
+          exported[:priv] = private_member
+          exported
+        end
+
+        # @return [String] a diagnostic string that never contains key material.
+        def inspect
+          "#<#{self.class} kid=#{kid.inspect} alg=#{self[:alg].inspect} private=#{private?}>"
+        end
+        alias to_s inspect
+
+        # Set a descriptive member such as `use`. The key members (`kty`,
+        # `alg`, `pub`, `priv`) cannot be changed.
+        #
+        # @raise [JWT::JWKError] for a key member.
+        def []=(key, value)
+          raise ::JWT::JWKError, "Cannot change the '#{key}' member of an AKP JWK" if KEY_MEMBERS.include?(key.to_sym)
+
+          super
+        end
+
+        protected
+
+        # The JWT::PQ::Key this JWK was built from, when it was built from one.
+        attr_reader :held_signing_key, :held_verify_key
+
+        # The keys built so far, held or derived from the members.
+        def built_keys
+          [@signing_key, @verify_key]
+        end
+
+        private
+
+        def extract_key_params(key)
+          case key
+          when JWT::PQ::Key then params_from_key(key)
+          when AKP then params_from_akp(key)
+          when ::JWT::JWK::KeyBase then key.export(include_private: true).transform_keys(&:to_sym)
+          when Hash then params_from_hash(key)
+          else
+            raise ArgumentError, "key must be a JWT::PQ::Key, a JWT::JWK::KeyBase or a Hash of AKP members"
+          end
+        end
+
+        # A private key without a seed has no RFC 9964 `priv`: keep the Key
+        # itself for signing, and refuse to export it as a private JWK.
+        # ruby-jwt finds the class with `kty.to_s`, so a Symbol kty is fine.
+        def params_from_hash(hash)
+          params = hash.transform_keys(&:to_sym)
+          params[:kty] = params[:kty].to_s if params[:kty].is_a?(Symbol)
+          params
+        end
+
+        # The seed stays in the Key (which can wipe it); `priv` is produced
+        # only when a private JWK is exported.
+        def params_from_key(key)
+          hold_keys(key.private? ? key : nil, key)
+          JWT::PQ::JWK.new(key).export.except(:kid)
+        end
+
+        # Re-wrapping an AKP (as JWT::JWK::Set.new does) takes over its
+        # members and the keys it holds or has built.
+        def params_from_akp(other)
+          hold_keys(other.held_signing_key, other.held_verify_key)
+          @signing_key, @verify_key = other.built_keys
+          # KeyBase#parameters is public only from ruby-jwt 3.2 on.
+          params = other.export
+          params[:priv] = other[:priv] if other[:priv]
+          params
+        end
+
+        def hold_keys(signing, verifying)
+          @held_signing_key = signing
+          @held_verify_key = verifying
+          @signing_key = signing if signing
+          @verify_key = verifying if verifying
+        end
+
+        # RFC 9964 `priv`: the seed. A pre-0.8.0 expanded `priv` imported
+        # from a Hash is not written back out.
+        def private_member
+          key = @held_signing_key
+          unless key
+            # Imported members: export only a seed that checks out against pub.
+            raise ::JWT::JWKError, "This #{self[:alg]} JWK's 'priv' is not an RFC 9964 seed, so it cannot be exported" unless self[:priv].is_a?(String) && self[:priv].length == 43
+
+            key = signing_key
+          end
+          JWT::PQ::JWK.new(key).export(include_private: true)[:priv]
+        rescue JWT::PQ::KeyError => e
+          raise ::JWT::JWKError, e.message
+        end
+
+        def check_jwk_params!(key_params, params)
+          raise ::JWT::JWKError, "Incorrect 'kty' value: #{key_params[:kty].inspect}, expected #{KTY}" unless key_params[:kty] == KTY
+          raise ::JWT::JWKError, "Missing 'alg' in AKP JWK" unless key_params[:alg].is_a?(String)
+          raise ::JWT::JWKError, "Missing 'pub' in AKP JWK" unless key_params[:pub].is_a?(String)
+
+          overridden = params.keys & %i[kty pub priv]
+          raise ::JWT::JWKError, "Cannot override #{overridden.join(", ")} of an AKP JWK" unless overridden.empty?
+          return unless params.key?(:alg) && params[:alg] != key_params[:alg]
+
+          raise ::JWT::JWKError, "The 'alg' param #{params[:alg].inspect} contradicts the key's #{key_params[:alg]}"
+        end
+
+        def build_key(include_private:)
+          members = { kty: KTY, alg: self[:alg], pub: self[:pub] }
+          members[:priv] = self[:priv] if include_private
+          key = JWT::PQ::JWK.import(members)
+          raise ::JWT::JWKError, "AKP JWK has no private key" if include_private && !key.private?
+
+          key
+        rescue JWT::PQ::Error => e
+          raise ::JWT::JWKError, "Invalid AKP JWK: #{e.message}"
+        end
+      end
+    end
+  end
+end

@@ -147,6 +147,27 @@ OpenSSL or other libraries. See [SPEC.md](SPEC.md#known-divergences-from-the-spe
 
 ### JWK
 
+ML-DSA keys work through ruby-jwt's own JWK API, next to RSA, EC and
+(with jwt-eddsa) Ed25519 keys. `require "jwt/pq"` registers the `AKP`
+key type (RFC 9964) with ruby-jwt:
+
+```ruby
+jwk = JWT::JWK.new(key, { use: "sig" })   # kid defaults to the RFC 7638 thumbprint
+jwk.export                                 # => { kty: "AKP", alg: "ML-DSA-65", pub: "...", use: "sig", kid: "..." }
+JWT::JWK.import(jwk_hash)                  # string or symbol keys
+
+# A JWKS with classical and ML-DSA keys side by side, e.g. during a migration
+jwks = JWT::JWK::Set.new([JWT::JWK.new(key), JWT::JWK.new(rsa_key)])
+JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: jwks)
+```
+
+`export` omits `priv` unless you pass `include_private: true`. The key
+members (`kty`, `alg`, `pub`, `priv`) cannot be overridden; `alg` may be
+restated, and descriptive members such as `use` and a `kid` of your own
+are kept. Works with ruby-jwt 3.0 and later.
+
+`JWT::PQ::JWK` is the lower-level codec, with the same RFC 9964 encoding:
+
 ```ruby
 jwk = JWT::PQ::JWK.new(key)
 

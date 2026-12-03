@@ -28,6 +28,9 @@ module JWT
         end
 
         def verify(data:, signature:, verification_key:)
+          verification_key = unwrap_verification_key(verification_key)
+          return false if verification_key == :not_this_key
+
           unless verification_key.is_a?(JWT::PQ::Key)
             raise_verify_error!(
               "Expected a JWT::PQ::Key, got #{verification_key.class}. " \
@@ -49,7 +52,31 @@ module JWT
 
         private
 
+        # ruby-jwt before 3.2 hands JWK objects to the algorithm as they
+        # are, and tries every JWK of a mixed list with every allowed
+        # algorithm. Another key type, or a malformed AKP JWK, cannot have
+        # made this signature: :not_this_key makes verify return false so
+        # ruby-jwt moves on to the next key.
+        def unwrap_verification_key(key)
+          return key unless key.is_a?(::JWT::JWK::KeyBase)
+          return :not_this_key unless key.is_a?(JWT::PQ::JWK::AKP)
+
+          key.verify_key
+        rescue ::JWT::JWKError
+          :not_this_key
+        end
+
+        def signing_key_of(jwk)
+          jwk.signing_key || jwk.verify_key
+        rescue ::JWT::JWKError => e
+          raise_sign_error!(e.message)
+        end
+
         def resolve_signing_key(key)
+          key = signing_key_of(key) if key.is_a?(JWT::PQ::JWK::AKP)
+          # ruby-jwt 3.2+ passes a public JWK's signing_key, which is nil.
+          raise_sign_error!("Private key required for signing") if key.nil?
+
           case key
           when JWT::PQ::Key
             raise_sign_error!("Private key required for signing") unless key.private?
