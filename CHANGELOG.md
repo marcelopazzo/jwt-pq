@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MIGRATING.md`: a step-by-step guide for moving from RS256/ES256/EdDSA to ML-DSA without a flag day — parameter-set choice, token-size pitfalls (cookies, header limits), a mixed classical + ML-DSA JWKS, side-by-side verification with the algorithm pinned per key, and retiring the classical key
+
 ### Security
 
 - **Documentation fix — action required if you copied the JWKS consumer example.** The README and YARD examples for resolving a verification key by `kid` passed `algorithms: [header["alg"]]` to `JWT.decode`, taking the allowed algorithm from the unverified token header. With that pattern a forged token carrying `"alg": "none"`, a known `kid`, and no signature decodes successfully. The examples now pin the algorithm to the resolved key (`algorithms: [key.algorithm]`; for a `HybridKey`, use `key.hybrid_algorithm`). The library code itself was not affected: decoding with a pinned algorithm list always rejected such tokens. If your code uses the old form, change it to `key.algorithm` or an explicit allow-list

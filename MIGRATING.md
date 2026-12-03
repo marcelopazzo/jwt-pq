@@ -1,0 +1,174 @@
+# Migrating to post-quantum JWT signatures
+
+This guide is for applications that sign JWTs with RS256, ES256, EdDSA or
+another classical algorithm today and want to move to ML-DSA with jwt-pq
+without a flag day.
+
+## What this does and does not protect
+
+jwt-pq replaces the **signature** on a JWT. A token signed with ML-DSA
+cannot be forged by an attacker who can break RSA or elliptic-curve
+signatures.
+
+It does not change anything else:
+
+- **Transport.** Tokens still travel over TLS. Moving TLS to post-quantum
+  key exchange is a separate change, made in your web server or load
+  balancer.
+- **Encryption.** jwt-pq signs; it does not encrypt. Encrypted tokens
+  (JWE) are out of scope.
+- **Stored secrets.** Keys, passwords and data at rest are unaffected.
+
+Signatures are also less exposed than encryption to "record now, break
+later": a forged token is only useful while its signing key is still
+trusted. That makes the order of work simple — move long-lived keys and
+long-lived tokens first.
+
+## Before you start
+
+**Pick a parameter set.**
+
+| If you… | Use |
+|---|---|
+| have no specific requirement | `ML-DSA-65` |
+| must follow NSA CNSA 2.0 | `ML-DSA-87` |
+| are tightly constrained on token size | `ML-DSA-44` |
+
+**Use plain `ML-DSA-*`, not the hybrid mode, unless you control every
+verifier.** `ML-DSA-*` is standardized in
+[RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) and verifies with
+any conforming library. The hybrid `EdDSA+ML-DSA-*` mode is specific to
+jwt-pq and will change to follow the IETF's hybrid format once that is
+published (see [SPEC.md](SPEC.md)).
+
+**Check that your tokens still fit.** ML-DSA signatures are large. The
+same four-claim payload produces:
+
+| Algorithm | Token size |
+|---|---|
+| RS256 | ~0.5 KB |
+| ML-DSA-44 | ~3.4 KB |
+| ML-DSA-65 | ~4.6 KB |
+| ML-DSA-87 | ~6.4 KB |
+
+Things that commonly break:
+
+- **Cookies.** Browsers cap a cookie at about 4 KB. An ML-DSA-65 or
+  ML-DSA-87 token does not fit in one cookie; keep the token server-side
+  and put a session identifier in the cookie instead.
+- **Header limits.** Proxies and application servers cap request header
+  size, often at 8 KB per header line. A token in `Authorization` plus
+  your other headers has to fit; check every hop.
+- **Logs, URLs and caches** that assumed tokens of a few hundred bytes.
+
+Signing and verification are also slower than Ed25519 (see the
+[performance table](README.md#performance)), though still thousands of
+operations per second per core.
+
+## The rollout
+
+The rule that keeps this safe: **verifiers learn the new key before any
+issuer uses it, and forget the old key only after its last token has
+expired.**
+
+### 1. Generate and store the ML-DSA key
+
+```ruby
+require "jwt/pq"
+
+key = JWT::PQ::Key.generate(:ml_dsa_65)
+private_pem = key.private_to_pem   # store this in your secret manager
+```
+
+Load it at boot with `JWT::PQ::Key.from_pem(private_pem)`. The private PEM
+is in a jwt-pq-specific encoding for now, so treat it as readable by
+jwt-pq only (see [SPEC.md](SPEC.md), "Known divergences").
+
+### 2. Publish the public key next to your current one
+
+One JWKS document can carry both. jwt-pq's `kid` is the key's RFC 7638
+thumbprint.
+
+```ruby
+classical = JWT::JWK.new(rsa_public_key, kid: "rsa-2024")
+pq_keys   = JWT::PQ::JWKSet.new([key])
+
+jwks_document = { keys: [classical.export] + pq_keys.export[:keys] }
+# serve JSON.generate(jwks_document) at /.well-known/jwks.json
+```
+
+`JWKSet#export` emits public keys only by default. Older verifiers ignore
+the `AKP` entry they do not understand; check that yours do before going
+further.
+
+### 3. Teach every verifier to accept both
+
+Deploy this everywhere tokens are verified **before** changing the
+issuer. Each key is verified only under its own algorithm.
+
+```ruby
+CLASSICAL = { "rsa-2024" => { key: rsa_public_key, algorithm: "RS256" } }.freeze
+
+def pq_keys
+  JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
+end
+
+def verify(token)
+  _payload, header = JWT.decode(token, nil, false) # unverified: only `kid` is read
+  kid = header["kid"]
+
+  if (pq_key = pq_keys[kid])
+    JWT.decode(token, pq_key, true, algorithms: [pq_key.algorithm])
+  elsif (classical = CLASSICAL[kid])
+    JWT.decode(token, classical[:key], true, algorithms: [classical[:algorithm]])
+  else
+    raise JWT::DecodeError, "unknown kid"
+  end
+end
+```
+
+> [!WARNING]
+> Never pass the token's own `alg` to `algorithms:`. The header is
+> attacker-controlled until the signature is verified; a token that claims
+> `"alg": "none"` would be accepted. Take the algorithm from the key you
+> resolved, as above.
+
+`JWKSet.fetch` caches for five minutes by default and skips the classical
+entries in a mixed JWKS. Call it per request, as above, rather than once
+at boot: it returns the cached set, and a rotated key is picked up when
+the cache expires.
+
+### 4. Switch the issuer
+
+```ruby
+token = JWT.encode(payload, key, "ML-DSA-65", { kid: key.jwk_thumbprint })
+```
+
+Always set `kid`; it is how verifiers find the key. If you can, switch a
+small share of traffic first and watch for verification failures and
+oversized-header errors (HTTP 400, 413 or 431).
+
+### 5. Retire the classical key
+
+Wait at least as long as your longest-lived classical token, including
+refresh tokens. Then remove the classical branch from your verifiers and
+the classical key from the JWKS. Until you do this, the classical
+algorithm is still a way in: a forged RS256 token is accepted for as long
+as verifiers trust the RSA key.
+
+## Rolling back
+
+Until step 5 everything is reversible: point the issuer back at the
+classical key and verifiers keep working, because they still accept both.
+After step 5, rolling back means re-publishing the classical key and
+redeploying verifiers first.
+
+## Checklist
+
+- [ ] Parameter set chosen; tokens fit in every cookie, header limit and
+      store they pass through
+- [ ] ML-DSA private key generated and stored as a secret
+- [ ] Public key published in the JWKS alongside the classical key
+- [ ] Every verifier accepts both, with `algorithms:` pinned per key
+- [ ] Issuer switched, with `kid` set on every token
+- [ ] Classical key removed after the longest token lifetime has passed
