@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Parse a jwt-pq JWK (kty=AKP) and verify an ML-DSA-65 signature with dilithium-py.
+"""For each ML-DSA parameter set: parse a jwt-pq JWK (kty=AKP) and verify
+a signature with dilithium-py.
 
 This exercises the JWK wire format end-to-end: base64url decoding of the
 `pub` field, kty/alg field names, and that the bytes actually round-trip
-to a Dilithium public key that the reference implementation can use.
+to a public key that a second implementation can use.
 """
 
 import base64
@@ -11,25 +12,9 @@ import json
 import sys
 from pathlib import Path
 
-from dilithium_py.ml_dsa import ML_DSA_65
+from common import PARAMETER_SETS
 
 in_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "interop_out")
-
-jwk = json.loads((in_dir / "jwk.json").read_text())
-msg = (in_dir / "jwk_msg.bin").read_bytes()
-sig = (in_dir / "jwk_sig.bin").read_bytes()
-
-if jwk.get("kty") != "AKP":
-    print(f"FAIL: expected kty=AKP, got kty={jwk.get('kty')!r}")
-    sys.exit(1)
-
-if jwk.get("alg") != "ML-DSA-65":
-    print(f"FAIL: expected alg=ML-DSA-65, got alg={jwk.get('alg')!r}")
-    sys.exit(1)
-
-if "pub" not in jwk:
-    print("FAIL: JWK is missing 'pub' field")
-    sys.exit(1)
 
 
 def b64url_decode(data: str) -> bytes:
@@ -37,21 +22,40 @@ def b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
-pk = b64url_decode(jwk["pub"])
-
-print(f"Python verifying Ruby-produced ML-DSA-65 signature via JWK")
-print(f"  kty={jwk['kty']} alg={jwk['alg']} kid={jwk.get('kid', '<none>')}")
-print(f"  pk:  {len(pk)} bytes (decoded from JWK pub field)")
-print(f"  msg: {len(msg)} bytes")
-print(f"  sig: {len(sig)} bytes")
-
-if len(pk) != 1952:
-    print(f"FAIL: ML-DSA-65 public key must be 1952 bytes, got {len(pk)}")
+def fail(message: str) -> None:
+    print(f"FAIL: {message}")
     sys.exit(1)
 
-ok = ML_DSA_65.verify(pk, msg, sig)
-if not ok:
-    print("FAIL: dilithium-py rejected the signature")
-    sys.exit(1)
 
-print("PASS: Python verified Ruby JWK-exported key + signature")
+for name, (ml_dsa, pk_size) in PARAMETER_SETS.items():
+    jwk = json.loads((in_dir / f"{name}.jwk.json").read_text())
+    msg = (in_dir / f"{name}.jwk_msg.bin").read_bytes()
+    sig = (in_dir / f"{name}.jwk_sig.bin").read_bytes()
+
+    if jwk.get("kty") != "AKP":
+        fail(f"{name}: expected kty=AKP, got kty={jwk.get('kty')!r}")
+
+    if jwk.get("alg") != name:
+        fail(f"{name}: expected alg={name}, got alg={jwk.get('alg')!r}")
+
+    if "pub" not in jwk:
+        fail(f"{name}: JWK is missing 'pub' field")
+
+    if "priv" in jwk:
+        fail(f"{name}: public JWK carries a 'priv' field")
+
+    pk = b64url_decode(jwk["pub"])
+
+    print(f"Python verifying Ruby-produced {name} signature via JWK")
+    print(f"  kty={jwk['kty']} alg={jwk['alg']} kid={jwk.get('kid', '<none>')}")
+    print(f"  pk:  {len(pk)} bytes (decoded from JWK pub field)")
+    print(f"  msg: {len(msg)} bytes")
+    print(f"  sig: {len(sig)} bytes")
+
+    if len(pk) != pk_size:
+        fail(f"{name}: public key must be {pk_size} bytes, got {len(pk)}")
+
+    if not ml_dsa.verify(pk, msg, sig):
+        fail(f"{name}: dilithium-py rejected the signature")
+
+print("PASS: Python verified Ruby JWK-exported keys + signatures")

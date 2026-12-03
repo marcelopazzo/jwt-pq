@@ -16,3 +16,5 @@ Gemfile.lock
 *.swo
 *~
 .DS_Store
+node_modules/
+/interop_out/

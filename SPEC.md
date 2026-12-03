@@ -40,12 +40,14 @@ Everything a verifier touches is implemented to RFC 9964:
 
 How this is checked: verification runs against the NIST ACVP known-answer
 vectors for all three parameter sets. The cross-language interop workflow
-checks ML-DSA-65 only, against `dilithium-py`: raw message signatures in
-both directions, and decoding the `pub` member of an exported JWK.
-Thumbprints are checked for all three parameter sets against the `kid`
-values RFC 9964 publishes for its Appendix A.1 example keys. JWS tokens,
-ML-DSA-44/87 signatures and JWK `pub` decoding, and SPKI PEMs are not
-yet checked against a second implementation.
+covers all three as well. It exchanges whole JWS tokens with the Node.js
+`jose` library in both directions, each side verifying with the other's
+public JWK and computing the same thumbprint, and it exchanges raw
+message signatures with `dilithium-py` in both directions, including
+decoding the `pub` member of an exported JWK. Thumbprints are also
+checked against the `kid` values RFC 9964 publishes for its Appendix A.1
+example keys. SPKI PEMs are not yet checked against a second
+implementation.
 
 ## Known divergences from the specs
 
