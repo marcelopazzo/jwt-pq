@@ -742,6 +742,26 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       end.to raise_error(Timeout::Error)
     end
 
+    # The documented cost of never letting a callback failure fail the
+    # fetch: a deadline that reaches the callback as a StandardError is
+    # indistinguishable from the callback's own timeout, and is dropped.
+    it "drops a caller deadline with an explicit exception class that fires inside on_stale" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      result = nil
+
+      expect do
+        # The refresh is stubbed and returns at once, so the deadline can
+        # only fire inside the sleeping callback.
+        Timeout.timeout(0.5, Timeout::Error) do
+          result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { sleep 5 })
+        end
+      end.to output(/on_stale callback raised Timeout::Error/).to_stderr
+
+      expect(result).to equal(first)
+    end
+
     it "still returns the stale set when on_stale fails with a timeout class of its own" do
       first = prime_cache(stale_if_error: 3600)
       advance(301)
@@ -850,6 +870,32 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       # The last request was unconditional, and its result is what was returned.
       expect(etags).to eq(['"v1"', '"v1"', nil])
       expect(result[rotated.jwk_thumbprint]).not_to be_nil
+    end
+
+    it "does not mark a set another caller has just fetched as failing" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      rotated_json = JWT::PQ::JWKSet.new([JWT::PQ::Key.generate(:ml_dsa_44)]).to_json
+      allow(loader).to receive(:perform_request) do
+        # Another caller refreshes successfully while this request hangs.
+        allow(loader).to receive(:perform_request).and_yield(ok(body: rotated_json))
+        loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+        advance(5)
+        raise Net::ReadTimeout
+      end
+      loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+
+      # The endpoint is healthy, so the next caller revalidates instead of being held back:
+      # prime, the hanging request, the other caller's refresh, and this one.
+      loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+      expect(loader).to have_received(:perform_request).exactly(4).times
+    end
+
+    it "reports a kernel-level connect timeout as a timeout" do
+      allow(loader).to receive(:perform_request).and_raise(Errno::ETIMEDOUT)
+
+      expect { loader.fetch("https://slow.example/jwks.json") }
+        .to raise_error(JWT::PQ::JWKSFetchError, /Timeout fetching JWKS/)
     end
 
     it "rejects a NaN cache_ttl" do

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and from then on one refresh is attempted per 30 seconds until one succeeds. `on_stale:` is called with the error and the set's age on each failed attempt. Off by default, so existing callers see no change (#93)
+- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and from then on one refresh is attempted per 30 seconds until one succeeds. `on_stale:` is called with the error and the set's age on each failed attempt; an exception it raises is reported on `$stderr` and ignored, so the callback must not block (a deadline that fires inside it can be dropped). Off by default, so existing callers see no change (#93)
 
 ### Changed
 

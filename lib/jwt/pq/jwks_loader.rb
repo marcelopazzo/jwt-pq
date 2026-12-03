@@ -58,12 +58,15 @@ module JWT
         # local problem and should surface as itself.
         CONNECTION_ERRORS = [
           Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ECONNABORTED, Errno::EPIPE,
-          Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::EHOSTDOWN,
+          Errno::EHOSTUNREACH, Errno::EHOSTDOWN,
           Errno::ENETUNREACH, Errno::ENETDOWN, Errno::EADDRNOTAVAIL
         ].freeze
         private_constant :CONNECTION_ERRORS
 
-        NET_TIMEOUTS = [Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, Resolv::ResolvTimeout].freeze
+        NET_TIMEOUTS = [
+          Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, Resolv::ResolvTimeout,
+          Errno::ETIMEDOUT, IO::TimeoutError
+        ].freeze
         private_constant :NET_TIMEOUTS
 
         DEFAULT_MUTEX = Mutex.new
@@ -135,7 +138,9 @@ module JWT
         #   **Security trade-off.** A key the issuer has removed from its
         #   JWKS stays trusted for up to `cache_ttl + stale_if_error`
         #   seconds if the endpoint is failing. Keep the window as short
-        #   as your availability needs allow. Ages are measured on the
+        #   as your availability needs allow. Ages are counted in whole
+        #   seconds, so the limit can be overshot by up to a second and a
+        #   fractional value is rounded accordingly. They are measured on the
         #   monotonic clock, which on some systems does not advance while
         #   the host is suspended, so suspended time may not count.
         # @param on_stale [#call, nil] called as `on_stale.call(error, age)`
@@ -183,7 +188,7 @@ module JWT
             # Only failures of the endpoint or its document fall back.
             # Anything else (a broken liboqs, the caller's own deadline)
             # propagates.
-            stale_fallback(key, cache_ttl, stale_until, e, on_stale) or raise
+            stale_fallback(key, entry, [cache_ttl, stale_until], e, on_stale) or raise
           end
         end
 
@@ -321,17 +326,21 @@ module JWT
         # entry dropped by {#clear} during the request is not served.
         #
         # The retry interval restarts here, so it is counted from the
-        # failure and not from the start of a slow request.
-        def stale_fallback(key, cache_ttl, stale_until, error, on_stale)
+        # failure and not from the start of a slow request. `limits` is
+        # the caller's `[cache_ttl, stale_until]`.
+        def stale_fallback(key, existing, limits, error, on_stale)
+          cache_ttl, stale_until = limits
           return nil unless stale_until
 
           entry, age = @mutex.synchronize do
             current = @cache[key]
             next nil unless current && within_stale_window?(current, stale_until)
 
-            age = now - current.fetched_at
-            current.attempted_at = now unless age < cache_ttl
-            [current, age]
+            # Only the entry this caller tried to refresh is marked as
+            # failing. One that another caller stored meanwhile came from
+            # a refresh that worked.
+            current.attempted_at = now if current.equal?(existing)
+            [current, now - current.fetched_at]
           end
           return nil unless entry
 

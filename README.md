@@ -234,18 +234,29 @@ JWT::PQ::JWKSet.fetch(url,
   on_stale: ->(error, age) { logger.warn("JWKS refresh failed (#{error.message}); keys are #{age}s old") })
 ```
 
-The stale set is returned when the refresh fails for any reason: a
-network error, a timeout, a non-2xx response, or a body that is not a
-valid JWKS (including one rejected by `strict: true`). `on_stale` is
-called once per failed refresh attempt (not once per request answered
-from the stale set); an exception it raises, a timeout of its own
-included, is reported on `$stderr` and otherwise ignored. Keep it
-quick and non-blocking. The stale set is only served once a refresh has
-failed. From then on one refresh is attempted per 30 seconds, and
-callers that arrive between attempts or while one is in flight get the
-stale set without waiting; the first success ends that. Past `cache_ttl + stale_if_error` the
-error is raised as before. A successful response always replaces the
-cached set, even one that lists no ML-DSA keys.
+The stale set is returned when the refresh fails because of the
+endpoint or its document: a network error, a timeout, a non-2xx
+response, or a body that is not a valid JWKS (including one rejected by
+`strict: true`). Local failures, such as running out of file
+descriptors, and your own deadline around the call still raise. The
+stale set is only served
+once a refresh has failed. From then on one refresh is attempted per 30
+seconds, and callers that arrive between attempts or while one is in
+flight get the stale set without waiting; the first success ends that.
+Past `cache_ttl + stale_if_error` the error is raised as before. A
+successful response always replaces the cached set, even one that lists
+no ML-DSA keys.
+
+`on_stale` is called once per failed refresh attempt, not once per
+request answered from the stale set. A failing callback never costs you
+the stale set: any exception it raises, a timeout of its own included,
+is reported on `$stderr` and otherwise ignored. The price of that rule
+is that a timeout raised inside the callback cannot be told apart from
+your own deadline. `Timeout.timeout(n) { ... }` around the call still
+works, but a deadline given an explicit exception class
+(`Timeout.timeout(n, SomeError)`), or one enforced by a Fiber scheduler,
+is dropped if it fires while the callback is running. Keep the callback
+quick and non-blocking.
 
 > [!NOTE]
 > This trades revocation speed for availability: a key the issuer has
