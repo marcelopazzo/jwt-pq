@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and non-TLS OpenSSL errors. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `EOFError`, `Net::*`, `Zlib::*` or `OpenSSL::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
+- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and `resolv` DNS failures. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `IOError`, `Net::*`, `Zlib::*` or `Resolv::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
 - README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#88)
 
 ### Fixed
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `JWKSet.fetch` rejects a URL with no host (such as `https:/issuer.example/jwks.json`) instead of sending the request to localhost (#93)
 - `JWKSet.fetch` no longer lets `Net::HTTP` silently repeat a timed-out request, which could make a call wait twice the configured timeouts (#93)
 - `JWKSet.fetch` no longer returns a set that was cached by a `strict: false` call to a `strict: true` caller of the same URL: the cache is now kept per URL and `strict` value (#93)
-- A `304 Not Modified` for a set that `Loader#clear` dropped during the request now refetches the document instead of returning the cleared set (#93)
+- A `304 Not Modified` now only revalidates the entry whose `ETag` was sent. If that entry was dropped by `Loader#clear` during the request, or replaced by a set that has itself expired, the document is fetched again in full; a 304 for an entry cached without an `ETag` is an error (#93)
 - An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#90)
 
 ## [0.6.2] - 2026-12-03

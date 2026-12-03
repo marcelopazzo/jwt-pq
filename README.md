@@ -238,8 +238,9 @@ The stale set is returned when the refresh fails for any reason: a
 network error, a timeout, a non-2xx response, or a body that is not a
 valid JWKS (including one rejected by `strict: true`). `on_stale` is
 called once per failed refresh attempt (not once per request answered
-from the stale set); an exception it raises is reported on `$stderr` and
-otherwise ignored. The stale set is only served once a refresh has
+from the stale set); an exception it raises, a timeout of its own
+included, is reported on `$stderr` and otherwise ignored. Keep it
+quick and non-blocking. The stale set is only served once a refresh has
 failed. From then on one refresh is attempted per 30 seconds, and
 callers that arrive between attempts or while one is in flight get the
 stale set without waiting; the first success ends that. Past `cache_ttl + stale_if_error` the

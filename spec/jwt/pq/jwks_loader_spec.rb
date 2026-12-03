@@ -357,7 +357,7 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
     end
 
     [Errno::ECONNRESET, Errno::ETIMEDOUT, Errno::EPIPE, EOFError, Net::HTTPBadResponse,
-     Zlib::DataError, OpenSSL::OpenSSLError].each do |error_class|
+     Zlib::DataError, OpenSSL::SSL::SSLError, Resolv::ResolvTimeout].each do |error_class|
       it "serves the cached set when the connection fails with #{error_class}" do
         first = prime_cache(stale_if_error: 3600)
         advance(301)
@@ -730,13 +730,126 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
     end
 
-    it "does not swallow a Timeout::Error raised while on_stale is running" do
+    it "does not swallow the caller's own Timeout.timeout deadline while on_stale is running" do
       prime_cache(stale_if_error: 3600)
       advance(301)
       stub_http(server_error)
 
-      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise Timeout::Error }) }
-        .to raise_error(Timeout::Error)
+      expect do
+        Timeout.timeout(0.05) do
+          loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { sleep 5 })
+        end
+      end.to raise_error(Timeout::Error)
+    end
+
+    it "still returns the stale set when on_stale fails with a timeout class of its own" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      pool_timeout = Class.new(Timeout::Error)
+      result = nil
+
+      expect do
+        result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise pool_timeout })
+      end.to output(/on_stale callback raised/).to_stderr
+
+      expect(result).to equal(first)
+    end
+
+    it "still returns the stale set when on_stale raises and $stderr cannot be written to" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      allow($stderr).to receive(:puts).and_raise(IOError, "closed stream")
+
+      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise "metrics down" })
+
+      expect(result).to equal(first)
+    end
+
+    it "does not let a negative cache_ttl shorten the stale window" do
+      first = loader.fetch(url, cache_ttl: -100, stale_if_error: 60)
+      advance(30)
+      stub_http(server_error)
+
+      expect(loader.fetch(url, cache_ttl: -100, stale_if_error: 60)).to equal(first)
+    end
+
+    it "reports a resolver timeout as a timeout" do
+      allow(loader).to receive(:perform_request).and_raise(Resolv::ResolvTimeout)
+
+      expect { loader.fetch("https://dns.example/jwks.json") }
+        .to raise_error(JWT::PQ::JWKSFetchError, /Timeout fetching JWKS/)
+    end
+
+    it "lets a local OpenSSL error that is not a TLS failure surface as itself" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request).and_raise(OpenSSL::X509::StoreError)
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(OpenSSL::X509::StoreError)
+    end
+
+    it "uses another caller's fresh replacement after a 304 instead of fetching again" do
+      prime_cache
+      advance(301)
+      rotated = JWT::PQ::Key.generate(:ml_dsa_44)
+      rotated_json = JWT::PQ::JWKSet.new([rotated]).to_json
+      requests = 0
+      allow(loader).to receive(:perform_request) do |*_args, &block|
+        requests += 1
+        allow(loader).to receive(:perform_request) do |*_a, &inner|
+          requests += 1
+          inner.call(ok(body: rotated_json, headers: { "ETag" => '"v2"' }))
+        end
+        loader.fetch(url, cache_ttl: 300)
+        block.call(not_modified)
+      end
+
+      result = loader.fetch(url, cache_ttl: 300)
+
+      expect(result[rotated.jwk_thumbprint]).not_to be_nil
+      expect(requests).to eq(2)
+    end
+
+    it "still returns the stale set when on_stale hits a network timeout of its own" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      result = nil
+
+      expect do
+        result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise Net::ReadTimeout })
+      end.to output(/on_stale callback raised Net::ReadTimeout/).to_stderr
+
+      expect(result).to equal(first)
+    end
+
+    it "refetches in full when another caller's replacement has itself expired during a 304 revalidation" do
+      prime_cache
+      advance(301)
+      rotated = JWT::PQ::Key.generate(:ml_dsa_44)
+      rotated_json = JWT::PQ::JWKSet.new([rotated]).to_json
+      etags = []
+      allow(loader).to receive(:perform_request) do |_uri, etag, *_rest, &block|
+        etags << etag
+        # Another caller stores a new entry, which then ages past the TTL
+        # while this conditional request is still open.
+        allow(loader).to receive(:perform_request) do |_u, inner_etag, *_r, &inner|
+          etags << inner_etag
+          inner.call(ok(body: rotated_json, headers: { "ETag" => '"v2"' }))
+        end
+        loader.fetch(url, cache_ttl: 300)
+        advance(400)
+        block.call(not_modified)
+      end
+
+      result = loader.fetch(url, cache_ttl: 300)
+
+      # The last request was unconditional, and its result is what was returned.
+      expect(etags).to eq(['"v1"', '"v1"', nil])
+      expect(result[rotated.jwk_thumbprint]).not_to be_nil
     end
 
     it "rejects a NaN cache_ttl" do

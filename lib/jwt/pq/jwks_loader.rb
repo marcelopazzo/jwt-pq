@@ -2,6 +2,7 @@
 
 require "net/http"
 require "openssl"
+require "resolv"
 require "uri"
 require "zlib"
 
@@ -62,6 +63,12 @@ module JWT
         ].freeze
         private_constant :CONNECTION_ERRORS
 
+        NET_TIMEOUTS = [Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, Resolv::ResolvTimeout].freeze
+        private_constant :NET_TIMEOUTS
+
+        DEFAULT_MUTEX = Mutex.new
+        private_constant :DEFAULT_MUTEX
+
         # `attempted_at` is nil while the endpoint is healthy. It is set
         # when a refresh fails and the stale set is served, moved forward
         # by each later attempt, and cleared when a refresh succeeds.
@@ -71,13 +78,13 @@ module JWT
         # @return [Loader] a process-global loader whose cache is shared
         #   across all {JWKSet.fetch} callers.
         def self.default
-          @default ||= new
+          DEFAULT_MUTEX.synchronize { @default ||= new }
         end
 
         # Reset the process-global loader — mainly for tests.
         # @api private
         def self.reset_default!
-          @default = nil
+          DEFAULT_MUTEX.synchronize { @default = nil }
         end
 
         def initialize
@@ -137,9 +144,12 @@ module JWT
         #   or revalidated. It fires once per failed refresh attempt, not
         #   once per call that was answered from the stale set, so use it
         #   to log or alert rather than to count stale responses. It runs
-        #   inside the call to `fetch`, so it should not block. It has no
+        #   inside the call to `fetch`, so it must not block: besides
+        #   delaying the caller, a deadline that fires inside it can be
+        #   mistaken for a failure of the callback and dropped. It has no
         #   effect unless `stale_if_error` is positive. An exception
-        #   raised by the callback is reported on `$stderr` and otherwise
+        #   raised by the callback (any `StandardError`, including a
+        #   timeout of its own) is reported on `$stderr` and otherwise
         #   ignored, so that a failing logger or metrics client cannot
         #   turn the fallback into an error. Default: nil.
         # @return [JWKSet] the parsed set of verification keys.
@@ -168,7 +178,7 @@ module JWT
           return entry.jwks unless state == :refresh
 
           begin
-            refresh(key, uri, entry, timeout, open_timeout, max_body_bytes)
+            refresh(key, uri, entry, cache_ttl, timeout, open_timeout, max_body_bytes)
           rescue JWKSFetchError, KeyError => e
             # Only failures of the endpoint or its document fall back.
             # Anything else (a broken liboqs, the caller's own deadline)
@@ -242,14 +252,15 @@ module JWT
           !stale_until.nil? && (now - entry.fetched_at) < stale_until
         end
 
-        def refresh(key, uri, existing, timeout, open_timeout, max_body_bytes) # rubocop:disable Metrics/ParameterLists
+        def refresh(key, uri, existing, cache_ttl, timeout, open_timeout, max_body_bytes) # rubocop:disable Metrics/ParameterLists
           result = do_http_get(uri, existing&.etag, timeout, open_timeout, max_body_bytes)
 
           if result[:not_modified]
             # Only a request that sent If-None-Match may be answered with 304.
             raise JWKSFetchError, "Unexpected 304 Not Modified for an unconditional request to #{uri}" unless existing&.etag
 
-            revalidated(key, existing) || refresh(key, uri, nil, timeout, open_timeout, max_body_bytes)
+            revalidated(key, existing, cache_ttl) ||
+              refresh(key, uri, nil, cache_ttl, timeout, open_timeout, max_body_bytes)
           else
             jwks = JWKSet.import(result[:body], strict: key.last)
             @mutex.synchronize do
@@ -259,14 +270,19 @@ module JWT
           end
         end
 
-        # The set to return after a 304. If the entry was dropped by
-        # {#clear} while the request was open, returns nil so that the
-        # caller fetches the document again in full.
-        def revalidated(key, existing)
+        # The set to return after a 304, or nil if the document has to
+        # be fetched again in full. The 304 vouches only for the entry
+        # whose ETag was sent. If another caller replaced that entry
+        # while the request was open, the replacement is used when it is
+        # still inside this caller's `cache_ttl`; an entry that is
+        # expired, or was dropped by {#clear}, is not. In that rare case
+        # one call makes two requests, so it can wait for the configured
+        # timeouts twice.
+        def revalidated(key, existing, cache_ttl)
           @mutex.synchronize do
             current = @cache[key]
             next nil unless current
-            next current.jwks unless current.equal?(existing)
+            next ((now - current.fetched_at) < cache_ttl ? current.jwks : nil) unless current.equal?(existing)
 
             existing.fetched_at = now
             existing.attempted_at = nil
@@ -281,7 +297,8 @@ module JWT
           raise ArgumentError, "stale_if_error must be a non-negative, finite number of seconds" unless seconds?(stale_if_error)
           raise ArgumentError, "cache_ttl must be a number of seconds" unless ttl?(cache_ttl)
 
-          cache_ttl + stale_if_error if stale_if_error.positive?
+          # A negative TTL means "always refresh"; it must not eat into the window.
+          [cache_ttl, 0].max + stale_if_error if stale_if_error.positive?
         end
 
         # Unlike a stale window, a TTL may be negative (always refresh) or
@@ -322,14 +339,32 @@ module JWT
           entry.jwks
         end
 
-        # Written to $stderr directly: Kernel#warn is silent under -W0,
-        # and this is the only trace of a broken callback.
+        # A callback failure must not cost the caller the stale set, so
+        # every StandardError is reported and dropped, timeouts of the
+        # callback's own included (a logger or metrics client may be down
+        # in the same outage).
+        #
+        # The cost: a caller's deadline cannot be told apart from those
+        # when it arrives as a StandardError. A plain `Timeout.timeout(n)`
+        # on a thread is delivered outside StandardError and passes
+        # through, but one given an explicit exception class, or run
+        # under a Fiber scheduler, is dropped here if it fires inside the
+        # callback. Hence the documented advice that `on_stale` must not
+        # block.
         def notify_stale(on_stale, error, age)
           on_stale&.call(error, age)
-        rescue Timeout::Error
-          raise
         rescue StandardError => e
-          $stderr.puts "jwt-pq: on_stale callback raised #{e.class}: #{e.message}" # rubocop:disable Style/StderrPuts
+          report_callback_failure(e)
+        end
+
+        # Written to $stderr directly: Kernel#warn is silent under -W0,
+        # and this is the only trace of a broken callback. A $stderr that
+        # cannot be written to must not cost the caller the stale set
+        # either.
+        def report_callback_failure(error)
+          $stderr.puts "jwt-pq: on_stale callback raised #{error.class}: #{error.message}" # rubocop:disable Style/StderrPuts
+        rescue StandardError
+          nil
         end
 
         def do_http_get(uri, etag, timeout, open_timeout, max_body_bytes)
@@ -338,9 +373,9 @@ module JWT
             result = handle_response(response, max_body_bytes)
           end
           result
-        rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout => e
+        rescue *NET_TIMEOUTS => e
           raise JWKSFetchError, "Timeout fetching JWKS from #{uri}: #{e.message}"
-        rescue SocketError, IOError, OpenSSL::OpenSSLError, Zlib::Error, *CONNECTION_ERRORS,
+        rescue SocketError, IOError, OpenSSL::SSL::SSLError, Zlib::Error, Resolv::ResolvError, *CONNECTION_ERRORS,
                Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
           raise JWKSFetchError, "Network error fetching JWKS from #{uri}: #{e.message}"
         end
