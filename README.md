@@ -346,12 +346,25 @@ parameter set to pick for which requirement.
 
 The hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
 
-The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: hybrid tokens verify only with this gem. The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental — it will change to follow that draft. If you need interoperability today, use plain `ML-DSA-*`.
+The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: other JWT libraries do not implement it, so hybrid tokens verify only where the verifier supports this format (jwt-pq, or code written against [SPEC.md](SPEC.md)). The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental. The existing `EdDSA+ML-DSA-*` format will not change; if the draft is published, its algorithms will be added under their own `alg` names and this mode will be deprecated. If you need interoperability today, use plain `ML-DSA-*`.
+
+### Do not reuse the component keys
+
+A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid signature under its own component key. A token cut down to one part is still rejected: by jwt-pq, because under `EdDSA+ML-DSA-*` both parts must verify, and by any plain `EdDSA` or `ML-DSA-*` verifier whose allowed algorithms do not include `EdDSA+ML-DSA-*`, because the signed header still says `EdDSA+ML-DSA-*`. It would pass only a verifier that ignores `alg`, or one that accepts `EdDSA+ML-DSA-*` but checks only one part.
+
+The risk is in trusting a component key by itself. A verifier that accepts plain `EdDSA` or `ML-DSA-*` tokens under that key accepts anything an attacker can forge by breaking that one algorithm, which removes the defense-in-depth the hybrid mode is for. So keep the keys for hybrid tokens only:
+
+- Do not publish or trust the Ed25519 or ML-DSA key of a `HybridKey` as a standalone `EdDSA` or `ML-DSA-*` verification key, in a JWKS or anywhere else.
+- Generate separate keys if you also issue plain `EdDSA` or `ML-DSA-*` tokens.
+- Require a hybrid token for anything that should depend on both signatures. Separate keys stop component-key reuse, but if a plain token grants the same access, an attacker who breaks that one algorithm still gets in.
+- Pin the algorithm on verification: `algorithms: [key.hybrid_algorithm]`.
+
+A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute hybrid verification keys through your own configuration, not by putting `hybrid_key.ml_dsa_key` in a JWKS: there it exports as a plain `ML-DSA-*` key and consumers will trust it as one.
 
 ## Correctness
 
 - **NIST ACVP known-answer tests.** `spec/jwt/pq/kat_spec.rb` runs the full sigVer KAT subset shipped with liboqs against `JWT::PQ::Key#verify` for ML-DSA-44/65/87, covering both positive and negative cases. These vectors are executed in CI on every push. (sigGen KATs are not used because FIPS 204 specifies hedged signing with internal randomness, which makes signature output non-deterministic.)
-- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow signs with `jwt-pq` and verifies with [`dilithium-py`](https://pypi.org/project/dilithium-py/), and vice versa, for ML-DSA-65 raw message signatures, and checks that an exported JWK's `pub` decodes to a working public key. It runs on every push and weekly on `cron`.
+- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow runs on every push to `main`, on every pull request and weekly on `cron`, for ML-DSA-44, ML-DSA-65 and ML-DSA-87. Against the Node.js [`jose`](https://github.com/panva/jose) library it exchanges whole tokens in both directions: a token issued by `JWT.encode` is verified by `jose`, and a token issued by `jose` is verified by `JWT.decode`, each from the other side's public JWK. Both sides must also compute the same RFC 7638 thumbprint, reject a token with a tampered payload, and reject a key of another parameter set. Against [`dilithium-py`](https://pypi.org/project/dilithium-py/) it exchanges raw message signatures in both directions, and checks that an exported JWK's `pub` decodes to a working public key.
 - **RFC 9964 example keys.** `spec/jwt/pq/jwk_spec.rb` imports the three example public keys of RFC 9964 Appendix A.1 and checks that the computed RFC 7638 thumbprint equals the `kid` the RFC publishes for each.
 
 ## Performance

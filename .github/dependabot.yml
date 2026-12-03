@@ -9,3 +9,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  # Node dependencies of the cross-interop workflow (the `jose` library).
+  - package-ecosystem: "npm"
+    directory: "/spec/interop"
+    schedule:
+      interval: "weekly"
