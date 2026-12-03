@@ -287,12 +287,21 @@ module JWT
           @mutex.synchronize do
             current = @cache[key]
             next nil unless current
-            next ((now - current.fetched_at) < cache_ttl ? current.jwks : nil) unless current.equal?(existing)
+            next ((now - current.fetched_at) < cache_ttl ? current.jwks : nil) unless same_document?(current, existing)
 
-            existing.fetched_at = now
-            existing.attempted_at = nil
+            # Store a new entry rather than updating this one in place:
+            # a refresh of the old entry that is still in flight and then
+            # fails must see that the entry was replaced by a success,
+            # and not mark it as failing.
+            @cache[key] = CacheEntry.new(existing.jwks, existing.etag, now, nil)
             existing.jwks
           end
+        end
+
+        # True if `current` is the entry the 304 was for, or the entry
+        # another caller's 304 for that same document put in its place.
+        def same_document?(current, existing)
+          current.equal?(existing) || (current.jwks.equal?(existing.jwks) && current.etag == existing.etag)
         end
 
         # Age in seconds up to which an expired set may still be served

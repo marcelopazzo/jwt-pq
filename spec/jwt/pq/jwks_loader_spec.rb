@@ -891,6 +891,44 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       expect(loader).to have_received(:perform_request).exactly(4).times
     end
 
+    it "does not mark a set another caller has just revalidated with a 304 as failing" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request) do
+        # Another caller revalidates successfully while this request hangs.
+        allow(loader).to receive(:perform_request).and_yield(not_modified)
+        loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+        advance(5)
+        raise Net::ReadTimeout
+      end
+      expect(loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)).to equal(first)
+
+      # The endpoint is healthy, so the next caller revalidates instead of being held back:
+      # prime, the hanging request, the other caller's 304, and this one.
+      loader.fetch(url, cache_ttl: 0, stale_if_error: 3600)
+      expect(loader).to have_received(:perform_request).exactly(4).times
+    end
+
+    it "does not download the document again when two callers both get a 304 for it" do
+      first = prime_cache
+      advance(301)
+      etags = []
+      allow(loader).to receive(:perform_request) do |_uri, etag, *_rest, &block|
+        etags << etag
+        # A second caller revalidates the same entry while this request is open.
+        allow(loader).to receive(:perform_request) do |_u, inner_etag, *_r, &inner|
+          etags << inner_etag
+          inner.call(not_modified)
+        end
+        loader.fetch(url, cache_ttl: 0)
+        block.call(not_modified)
+      end
+
+      expect(loader.fetch(url, cache_ttl: 0)).to equal(first)
+      # Two conditional requests, and no unconditional one after them.
+      expect(etags).to eq(['"v1"', '"v1"'])
+    end
+
     it "reports a kernel-level connect timeout as a timeout" do
       allow(loader).to receive(:perform_request).and_raise(Errno::ETIMEDOUT)
 
