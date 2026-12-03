@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "open3"
+require "rbconfig"
+
 RSpec.describe JWT::PQ::LibOQS do
   describe ".lib_path" do
     around do |example|
@@ -104,6 +107,45 @@ RSpec.describe JWT::PQ::LibOQS do
         path.end_with?("liboqs.dylib")
       end
       expect(described_class.send(:vendored_lib_path)).to end_with("liboqs.dylib")
+    end
+  end
+
+  # The library is bound when the file is first required, so these run a
+  # fresh interpreter with OQS_LIB pointing somewhere unusable and check
+  # that the failure surfaces as a jwt-pq error, not a raw FFI one.
+  describe "loading in a fresh process" do
+    def load_with(oqs_lib)
+      script = <<~'SCRIPT'
+        begin
+          require "jwt/pq"
+          puts "LOADED"
+        rescue JWT::PQ::LiboqsError => e
+          puts "LiboqsError: #{e.message}"
+        rescue Exception => e
+          puts "#{e.class}: #{e.message}"
+        end
+      SCRIPT
+      lib_dir = File.expand_path("../../../lib", __dir__)
+      output, = Open3.capture2e({ "OQS_LIB" => oqs_lib }, RbConfig.ruby, "-I", lib_dir, "-e", script)
+      output
+    end
+
+    it "raises LiboqsError naming OQS_LIB when the path cannot be loaded" do
+      output = load_with("/nonexistent/liboqs.so")
+      expect(output).to start_with("LiboqsError: Could not load the liboqs library named by OQS_LIB")
+    end
+
+    it "raises LiboqsError when the library lacks the OQS_SIG functions" do
+      # libc loads everywhere and has no OQS symbols.
+      output = load_with(FFI::Library::LIBC)
+      expect(output).to start_with("LiboqsError: liboqs was loaded from the library named by OQS_LIB")
+      expect(output).to include("OQS_SIG_new")
+    end
+
+    it "loads the vendored library when OQS_LIB is empty" do
+      skip "no vendored liboqs in this checkout" unless described_class.send(:vendored_lib_path)
+
+      expect(load_with("")).to start_with("LOADED")
     end
   end
 end
