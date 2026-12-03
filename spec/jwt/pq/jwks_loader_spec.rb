@@ -241,6 +241,31 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
     end
   end
 
+  describe "strict and lenient callers" do
+    let(:mixed_json) do
+      JSON.generate(keys: [JWT::PQ::JWK.new(key).export, { kty: "RSA", n: "AQAB", e: "AQAB" }])
+    end
+
+    before { stub_http(ok(body: mixed_json)) }
+
+    it "does not serve a leniently imported set to a strict caller inside the TTL" do
+      loader.fetch(url, cache_ttl: 300)
+
+      expect { loader.fetch(url, cache_ttl: 300, strict: true) }
+        .to raise_error(JWT::PQ::KeyError)
+    end
+
+    it "caches each mode separately" do
+      lenient = loader.fetch(url, cache_ttl: 300)
+      stub_http(ok(body: jwks_json))
+      strict = loader.fetch(url, cache_ttl: 300, strict: true)
+
+      expect(loader.fetch(url, cache_ttl: 300)).to equal(lenient)
+      expect(loader.fetch(url, cache_ttl: 300, strict: true)).to equal(strict)
+      expect(loader).to have_received(:perform_request).twice
+    end
+  end
+
   describe "stale_if_error" do
     let(:clock) { { now: 1_000 } }
 
@@ -382,19 +407,69 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(ArgumentError, /stale_if_error/)
     end
 
-    it "does not pause other callers after a failure that was specific to one caller" do
+    it "pauses after a refresh that returned an unusable body, too" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(ok(body: "<html>bad gateway</html>"))
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      advance(described_class::STALE_RETRY_INTERVAL - 1)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+      # Prime plus one failed refresh; the second stale read made no request.
+      expect(loader).to have_received(:perform_request).twice
+    end
+
+    it "counts the pause from the failure, not from the start of a slow request" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request) do
+        advance(20) # the request hangs for 20 seconds before failing
+        raise Net::ReadTimeout
+      end
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      advance(described_class::STALE_RETRY_INTERVAL - 1)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+      expect(loader).to have_received(:perform_request).twice
+    end
+
+    it "does not serve another caller's set once it is past this caller's stale window" do
+      prime_cache(stale_if_error: 10)
+      advance(301)
+      allow(loader).to receive(:perform_request) do
+        # Another caller refreshes, then this request hangs past the window.
+        allow(loader).to receive(:perform_request).and_yield(ok(body: jwks_json))
+        loader.fetch(url, cache_ttl: 300)
+        advance(400)
+        raise Net::ReadTimeout
+      end
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 10) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "reports another caller's set through on_stale when it is already expired for this caller" do
+      calls = []
       prime_cache(stale_if_error: 3600)
       advance(301)
-      mixed = JSON.generate(keys: [JWT::PQ::JWK.new(key).export, { kty: "RSA", n: "AQAB", e: "AQAB" }])
-      stub_http(ok(body: mixed))
-      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, strict: true)
+      allow(loader).to receive(:perform_request) do
+        allow(loader).to receive(:perform_request).and_yield(ok(body: jwks_json))
+        loader.fetch(url, cache_ttl: 300)
+        advance(350)
+        raise Net::ReadTimeout
+      end
 
-      # A lenient caller right afterwards still refreshes, and succeeds.
-      lenient = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(_error, age) { calls << age })
 
-      # Prime, the strict caller's refresh, and the lenient caller's refresh.
-      expect(loader).to have_received(:perform_request).exactly(3).times
-      expect(lenient.size).to eq(1)
+      expect(calls).to eq([350])
+    end
+
+    it "accepts a Rational stale_if_error" do
+      first = prime_cache(stale_if_error: 3600r)
+      advance(301)
+      stub_http(server_error)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600r)).to equal(first)
     end
 
     it "does not hand another caller's newer set to a caller that did not opt in" do
@@ -422,17 +497,17 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(JWT::PQ::JWKSFetchError)
     end
 
-    it "treats a refresh claim that was never released as abandoned after the retry interval" do
+    it "retries after the interval when an earlier attempt never finished" do
       first = prime_cache(stale_if_error: 3600)
       advance(301)
-      # A claim left behind by a thread that no longer exists, as in a forked worker.
-      loader.send(:claim_refresh, url, 3900)
+      # An attempt whose thread no longer exists, as in a worker forked mid-request.
+      loader.send(:lookup, [url, false], 300, 3900)
 
       expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
       advance(described_class::STALE_RETRY_INTERVAL)
       loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
 
-      # Prime, then one refresh once the abandoned claim had expired.
+      # Prime, then one refresh once the interval was over.
       expect(loader).to have_received(:perform_request).twice
     end
 

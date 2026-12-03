@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and after a fetch error the endpoint is not tried again for 30 seconds. `on_stale:` is called with the error and the set's age each time that happens. Off by default, so existing callers see no change (#93)
+- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and one refresh is attempted per 30 seconds while it keeps failing. `on_stale:` is called with the error and the set's age on each failed attempt. Off by default, so existing callers see no change (#93)
 
 ### Changed
 
@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `JWKSet.fetch` no longer returns a set that was cached by a `strict: false` call to a `strict: true` caller of the same URL: the cache is now kept per URL and `strict` value (#93)
+- A `304 Not Modified` for a set that `Loader#clear` dropped during the request now refetches the document instead of returning the cleared set (#93)
 - An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#90)
 
 ## [0.6.2] - 2026-12-03
