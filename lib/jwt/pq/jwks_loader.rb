@@ -52,19 +52,19 @@ module JWT
         # full timeout.
         STALE_RETRY_INTERVAL = 30
 
-        # `attempted_at` is nil while the endpoint is healthy. It is set
-        # when a refresh fails and the stale set is served, moved forward
-        # by each later attempt, and cleared when a refresh succeeds.
         # Connection-level failures. Deliberately not all of
         # SystemCallError: running out of file descriptors or memory is a
         # local problem and should surface as itself.
         CONNECTION_ERRORS = [
           Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ECONNABORTED, Errno::EPIPE,
           Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::EHOSTDOWN,
-          Errno::ENETUNREACH, Errno::ENETDOWN
+          Errno::ENETUNREACH, Errno::ENETDOWN, Errno::EADDRNOTAVAIL
         ].freeze
         private_constant :CONNECTION_ERRORS
 
+        # `attempted_at` is nil while the endpoint is healthy. It is set
+        # when a refresh fails and the stale set is served, moved forward
+        # by each later attempt, and cleared when a refresh succeeds.
         CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at)
         private_constant :CacheEntry
 
@@ -136,7 +136,8 @@ module JWT
         #   instead; `age` is the seconds since the set was last fetched
         #   or revalidated. It fires once per failed refresh attempt, not
         #   once per call that was answered from the stale set, so use it
-        #   to log or alert rather than to count stale responses. It has no
+        #   to log or alert rather than to count stale responses. It runs
+        #   inside the call to `fetch`, so it should not block. It has no
         #   effect unless `stale_if_error` is positive. An exception
         #   raised by the callback is reported on `$stderr` and otherwise
         #   ignored, so that a failing logger or metrics client cannot
@@ -163,22 +164,16 @@ module JWT
           # string later cannot corrupt the cache key.
           key = [-url.to_s, strict ? true : false]
 
-          entry, state, mark = lookup(key, cache_ttl, stale_until)
+          entry, state = lookup(key, cache_ttl, stale_until)
           return entry.jwks unless state == :refresh
 
-          settled = false
           begin
-            jwks = refresh(key, uri, entry, timeout, open_timeout, max_body_bytes)
-            settled = true
-            jwks
-          rescue JWT::PQ::Error => e
-            settled = true
+            refresh(key, uri, entry, timeout, open_timeout, max_body_bytes)
+          rescue JWKSFetchError, KeyError => e
+            # Only failures of the endpoint or its document fall back.
+            # Anything else (a broken liboqs, the caller's own deadline)
+            # propagates.
             stale_fallback(key, cache_ttl, stale_until, e, on_stale) or raise
-          ensure
-            # Interrupted by something else (a request-level timeout, a
-            # killed thread): nobody was told, so do not let this call's
-            # attempt mark hold back the next one.
-            forget_attempt(entry, mark) unless settled
           end
         end
 
@@ -221,11 +216,11 @@ module JWT
         # - `:refresh`: fetch. While the endpoint is healthy every caller
         #   gets this, exactly as without `stale_if_error:`. After a
         #   failure, the caller whose turn it is to retry moves the
-        #   attempt mark forward, so the others get `:stale` meanwhile;
-        #   that mark is returned as a third element. It is a timestamp
-        #   that simply ages out: nothing has to release it, so a thread
-        #   that dies or a process forked mid-request cannot leave the
-        #   entry stuck.
+        #   attempt mark forward, so the others get `:stale` meanwhile.
+        #   The mark is a timestamp that simply ages out: nothing has to
+        #   release it, so a retry that is interrupted, a thread that
+        #   dies or a process forked mid-request cannot leave the entry
+        #   stuck, and still counts as that interval's attempt.
         def lookup(key, cache_ttl, stale_until)
           @mutex.synchronize do
             entry = @cache[key]
@@ -235,17 +230,8 @@ module JWT
             next [entry, :stale] if recently_attempted?(entry)
 
             entry.attempted_at = now
-            [entry, :refresh, entry.attempted_at]
+            [entry, :refresh]
           end
-        end
-
-        # Clear the attempt mark, but only the one this call wrote: a
-        # call that made no mark, or whose mark was replaced by a later
-        # failure, leaves the retry pause alone.
-        def forget_attempt(entry, mark)
-          return unless mark
-
-          @mutex.synchronize { entry.attempted_at = nil if entry.attempted_at == mark }
         end
 
         def recently_attempted?(entry)
@@ -293,9 +279,15 @@ module JWT
         def stale_deadline(cache_ttl, stale_if_error, on_stale)
           raise ArgumentError, "on_stale must respond to #call" unless on_stale.nil? || on_stale.respond_to?(:call)
           raise ArgumentError, "stale_if_error must be a non-negative, finite number of seconds" unless seconds?(stale_if_error)
-          raise ArgumentError, "cache_ttl must be a number of seconds" unless cache_ttl.is_a?(Numeric) && cache_ttl.real?
+          raise ArgumentError, "cache_ttl must be a number of seconds" unless ttl?(cache_ttl)
 
           cache_ttl + stale_if_error if stale_if_error.positive?
+        end
+
+        # Unlike a stale window, a TTL may be negative (always refresh) or
+        # infinite (never refresh).
+        def ttl?(value)
+          value.is_a?(Numeric) && value.real? && !value.to_f.nan?
         end
 
         def seconds?(value)
@@ -334,6 +326,8 @@ module JWT
         # and this is the only trace of a broken callback.
         def notify_stale(on_stale, error, age)
           on_stale&.call(error, age)
+        rescue Timeout::Error
+          raise
         rescue StandardError => e
           $stderr.puts "jwt-pq: on_stale callback raised #{e.class}: #{e.message}" # rubocop:disable Style/StderrPuts
         end
@@ -346,7 +340,7 @@ module JWT
           result
         rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout => e
           raise JWKSFetchError, "Timeout fetching JWKS from #{uri}: #{e.message}"
-        rescue SocketError, EOFError, OpenSSL::OpenSSLError, Zlib::Error, *CONNECTION_ERRORS,
+        rescue SocketError, IOError, OpenSSL::OpenSSLError, Zlib::Error, *CONNECTION_ERRORS,
                Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
           raise JWKSFetchError, "Network error fetching JWKS from #{uri}: #{e.message}"
         end

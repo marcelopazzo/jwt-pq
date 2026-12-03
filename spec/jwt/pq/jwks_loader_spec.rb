@@ -575,18 +575,20 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(Timeout::Error)
     end
 
-    it "does not hold back the next attempt when a refresh was interrupted" do
+    it "keeps the retry pause when a retry is interrupted during an outage" do
       first = prime_cache(stale_if_error: 3600)
       advance(301)
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      advance(described_class::STALE_RETRY_INTERVAL)
+
+      # The retry is cut off by the caller's own deadline.
       allow(loader).to receive(:perform_request).and_raise(Timeout::Error)
       expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }.to raise_error(Timeout::Error)
 
-      stub_http(server_error)
-      calls = []
-      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*args) { calls << args })
-
-      expect(result).to equal(first)
-      expect(calls.size).to eq(1)
+      # It still counted as this interval's attempt: the next caller gets the stale set.
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+      expect(loader).to have_received(:perform_request).exactly(3).times
     end
 
     it "treats strict: nil and strict: false as the same cache entry" do
@@ -711,12 +713,35 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .to raise_error(Errno::EMFILE)
     end
 
-    it "falls back for any jwt-pq error raised while importing the refreshed set" do
-      first = prime_cache(stale_if_error: 3600)
+    it "lets a local jwt-pq error raised while importing the refreshed set surface" do
+      prime_cache(stale_if_error: 3600)
       advance(301)
       allow(JWT::PQ::JWKSet).to receive(:import).and_raise(JWT::PQ::LiboqsError, "boom")
 
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(JWT::PQ::LiboqsError)
+    end
+
+    it "serves the cached set when the connection is closed mid-response" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request).and_raise(IOError, "closed stream")
+
       expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+    end
+
+    it "does not swallow a Timeout::Error raised while on_stale is running" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*) { raise Timeout::Error }) }
+        .to raise_error(Timeout::Error)
+    end
+
+    it "rejects a NaN cache_ttl" do
+      expect { loader.fetch(url, cache_ttl: Float::NAN) }
+        .to raise_error(ArgumentError, /cache_ttl/)
     end
 
     it "returns the newer set if another caller refreshed while this refresh was failing" do
