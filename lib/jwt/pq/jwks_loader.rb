@@ -35,7 +35,7 @@ module JWT
       #   jwks = JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
       #   _payload, header = JWT.decode(token, nil, false)
       #   key = jwks[header["kid"]] or raise "unknown kid"
-      #   payload, = JWT.decode(token, key, true, algorithms: [header["alg"]])
+      #   payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
       class Loader
         DEFAULT_CACHE_TTL = 300
         DEFAULT_TIMEOUT = 5
