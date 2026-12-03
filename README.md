@@ -219,6 +219,31 @@ at 1 MB, 5 s timeouts. Network/HTTP failures raise
 `JWT::PQ::JWKSFetchError`; malformed JWKS bodies raise
 `JWT::PQ::KeyError`.
 
+#### Riding out a JWKS outage
+
+By default a failed refresh raises, so once the cache expires an
+unreachable JWKS endpoint means tokens cannot be verified. To keep
+using the last good set for a bounded time instead, opt in with
+`stale_if_error:`:
+
+```ruby
+JWT::PQ::JWKSet.fetch(url,
+  cache_ttl: 300,
+  stale_if_error: 3600, # serve the last good set for up to 1 h past the TTL
+  on_stale: ->(error, age) { logger.warn("JWKS refresh failed (#{error.message}); keys are #{age}s old") })
+```
+
+The stale set is returned when the refresh fails for any reason: a
+network error, a timeout, a non-2xx response, or a body that is not a
+valid JWKS. `on_stale` is called once per failed refresh, and the
+endpoint is retried at most every 30 seconds while it is failing. Past
+`cache_ttl + stale_if_error` the error is raised as before.
+
+> [!NOTE]
+> This trades revocation speed for availability: a key the issuer has
+> removed stays trusted for up to `cache_ttl + stale_if_error` seconds
+> while the endpoint is failing. Keep the window as short as you can.
+
 ## Algorithms
 
 | Algorithm | NIST Level | Public Key | Signature | JWT `alg` value |

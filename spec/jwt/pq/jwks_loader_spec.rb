@@ -241,6 +241,143 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
     end
   end
 
+  describe "stale_if_error" do
+    let(:clock) { { now: 1_000 } }
+
+    before do
+      allow(loader).to receive(:now) { clock[:now] }
+      stub_http(ok(body: jwks_json, headers: { "ETag" => '"v1"' }))
+    end
+
+    def prime_cache(**)
+      loader.fetch(url, cache_ttl: 300, **)
+    end
+
+    def advance(seconds)
+      clock[:now] += seconds
+    end
+
+    it "serves the cached set when a refresh fails inside the stale window" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+    end
+
+    it "serves the cached set on a network error" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request).and_raise(Net::ReadTimeout)
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+    end
+
+    it "serves the cached set when the refreshed body is not a valid JWKS" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(ok(body: "<html>bad gateway</html>"))
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+    end
+
+    it "raises once the entry is older than cache_ttl + stale_if_error" do
+      prime_cache(stale_if_error: 3600)
+      advance(300 + 3600)
+      stub_http(server_error)
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(JWT::PQ::JWKSFetchError, /HTTP 500/)
+    end
+
+    it "raises when there is no cached entry" do
+      stub_http(server_error)
+
+      expect { loader.fetch(url, stale_if_error: 3600) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "is off by default: a failed refresh raises" do
+      prime_cache
+      advance(301)
+      stub_http(server_error)
+
+      expect { loader.fetch(url, cache_ttl: 300) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "does not serve stale keys for an invalid URL" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+
+      expect { loader.fetch("ftp://issuer.example/jwks", stale_if_error: 3600) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "rejects a negative stale_if_error" do
+      expect { loader.fetch(url, stale_if_error: -1) }
+        .to raise_error(ArgumentError, /stale_if_error/)
+    end
+
+    it "does not retry the endpoint for a short period after a failed refresh" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      advance(described_class::STALE_RETRY_INTERVAL - 1)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      # One request primed the cache and one refresh failed; the second
+      # stale read did not touch the network.
+      expect(loader).to have_received(:perform_request).twice
+    end
+
+    it "retries after the back-off and picks up a recovered endpoint" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      advance(described_class::STALE_RETRY_INTERVAL)
+      other = JWT::PQ::Key.generate(:ml_dsa_44)
+      stub_http(ok(body: JWT::PQ::JWKSet.new([other]).to_json))
+      refreshed = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      expect(refreshed[other.jwk_thumbprint]).not_to be_nil
+    end
+
+    it "does not hold back a caller that passes no stale window during the back-off" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      expect { loader.fetch(url, cache_ttl: 300) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "reports each failed refresh to on_stale with the error and the entry's age" do
+      calls = []
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(error, age) { calls << [error, age] })
+
+      expect(calls.size).to eq(1)
+      expect(calls.first.first).to be_a(JWT::PQ::JWKSFetchError)
+      expect(calls.first.last).to eq(301)
+    end
+
+    it "does not call on_stale when the refresh succeeds" do
+      calls = []
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*args) { calls << args })
+
+      expect(calls).to be_empty
+    end
+  end
+
   describe ".default" do
     after { described_class.reset_default! }
 
