@@ -19,15 +19,19 @@ INTEROP_PARAMETER_SETS.each do |name, algorithm|
   claims = { "iss" => "jwt-pq", "sub" => "interop-#{name}", "exp" => Time.now.to_i + 600 }
   token = JWT.encode(claims, key, key.algorithm, { kid: key.jwk_thumbprint })
 
+  begin
+    public_key = JWT::PQ::JWK.import(jwk)
+    JWT.decode(token, public_key, true, algorithms: [public_key.algorithm])
+  rescue JWT::DecodeError => e
+    interop_fail("#{name}: self-verify failed: #{e.class}: #{e.message}")
+  end
+
   File.write(File.join(out_dir, "#{name}.jwt.json"), JSON.pretty_generate(
                                                        alg: name, jwk: jwk, thumbprint: key.jwk_thumbprint,
                                                        claims: claims, token: token
                                                      ))
 
   puts "Ruby issued a #{name} token: #{token.bytesize} bytes, kid=#{key.jwk_thumbprint}"
-
-  public_key = JWT::PQ::JWK.import(jwk)
-  JWT.decode(token, public_key, true, algorithms: [public_key.algorithm])
 end
 
 puts "Ruby self-verify: OK (#{out_dir}/)"
