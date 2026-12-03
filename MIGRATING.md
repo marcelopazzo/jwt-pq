@@ -63,6 +63,11 @@ Things that commonly break:
   your other headers has to fit; check every hop.
 - **Logs, URLs and caches** that assumed tokens of a few hundred bytes.
 
+The README's
+[Token size](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#token-size)
+section has exact sizes per parameter set, including hybrid tokens and
+JWKS entries.
+
 Signing and verification are also slower than Ed25519 (see the
 [performance table](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#performance)), though still thousands of
 operations per second per core.

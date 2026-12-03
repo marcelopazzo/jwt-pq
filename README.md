@@ -227,7 +227,47 @@ at 1 MB, 5 s timeouts. Network/HTTP failures raise
 | ML-DSA-65 | 3 | 1,952 B | 3,309 B | `ML-DSA-65` |
 | ML-DSA-87 | 5 | 2,592 B | 4,627 B | `ML-DSA-87` |
 
-**Note on token size:** ML-DSA signatures are significantly larger than classical algorithms. A JWT with ML-DSA-65 will have a ~4.4 KB signature (base64url encoded), compared to ~86 bytes for Ed25519 or ~342 bytes for RS256.
+## Token size
+
+ML-DSA signatures are much larger than classical ones, and that is the
+main operational difference when adopting them. Measured with this gem
+for a 118-byte claims set and a 43-character `kid`, in bytes:
+
+| `alg` | Signature (base64url) | Token | `Authorization: Bearer` header line | Hybrid `EdDSA+…` token | Public JWK (JSON) |
+|-------|-----------------------|-------|-------------------------------------|------------------------|-------------------|
+| EdDSA (for comparison) | 86 | 336 | 358 | | |
+| ML-DSA-44 | 3,227 | 3,482 | 3,504 | 3,603 | 1,842 |
+| ML-DSA-65 | 4,412 | 4,667 | 4,689 | 4,789 | 2,695 |
+| ML-DSA-87 | 6,170 | 6,425 | 6,447 | 6,546 | 3,548 |
+
+To estimate your own tokens: take a current token, drop its signature,
+and add the signature size above. Every byte of claims costs 4/3 bytes
+after base64url encoding.
+
+Where the token travels decides whether it fits:
+
+- **HTTP headers.** Many servers and proxies cap a single header line at
+  8 KB by default (nginx's `large_client_header_buffers` is `4 8k`). All
+  three parameter sets fit for a small token, but ML-DSA-87 leaves only
+  about 1.7 KB of headroom on that line (roughly 1.3 KB of extra
+  claims), so tokens with many claims or scopes can cross the limit. Check every hop: load balancer, proxy and
+  application server.
+- **URLs.** The request line is subject to the same kind of limit, and
+  browsers, CDNs and access logs truncate or reject long URLs earlier.
+  Do not put ML-DSA tokens in query strings.
+- **Cookies.** Browsers cap a cookie at about 4 KB including its name
+  and attributes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and
+  ML-DSA-44 leaves about 0.6 KB, so it only fits with a small claims set. Keep the token
+  server-side and put a session identifier in the cookie.
+- **JWKS documents.** Each ML-DSA public JWK is 1.8 to 3.5 KB, against
+  under 200 bytes for an Ed25519 one. `JWKSet.fetch` caps the response
+  body at 1 MB by default, so this only matters if you lowered
+  `max_body_bytes`.
+
+The steps between parameter sets are large (about 1.2 KB from ML-DSA-44
+to ML-DSA-65, and 1.8 KB more to ML-DSA-87), so choosing one is a
+trade-off between security level and these transport limits, not only
+CPU time. [MIGRATING.md](MIGRATING.md) covers the choice in more detail.
 
 ## Hybrid mode details
 
