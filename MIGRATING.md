@@ -39,7 +39,7 @@ verifier.** `ML-DSA-*` is standardized in
 [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) and verifies with
 any conforming library. The hybrid `EdDSA+ML-DSA-*` mode is specific to
 jwt-pq and will change to follow the IETF's hybrid format once that is
-published (see [SPEC.md](SPEC.md)).
+published (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md)).
 
 **Check that your tokens still fit.** ML-DSA signatures are large. The
 same four-claim payload produces:
@@ -53,16 +53,18 @@ same four-claim payload produces:
 
 Things that commonly break:
 
-- **Cookies.** Browsers cap a cookie at about 4 KB. An ML-DSA-65 or
-  ML-DSA-87 token does not fit in one cookie; keep the token server-side
-  and put a session identifier in the cookie instead.
+- **Cookies.** Browsers cap a cookie at about 4 KB, counting its name
+  and attributes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and an
+  ML-DSA-44 token fits only with a very small payload. For all three,
+  keep the token server-side and put a session identifier in the cookie
+  instead.
 - **Header limits.** Proxies and application servers cap request header
   size, often at 8 KB per header line. A token in `Authorization` plus
   your other headers has to fit; check every hop.
 - **Logs, URLs and caches** that assumed tokens of a few hundred bytes.
 
 Signing and verification are also slower than Ed25519 (see the
-[performance table](README.md#performance)), though still thousands of
+[performance table](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#performance)), though still thousands of
 operations per second per core.
 
 ## The rollout
@@ -82,7 +84,7 @@ private_pem = key.private_to_pem   # store this in your secret manager
 
 Load it at boot with `JWT::PQ::Key.from_pem(private_pem)`. The private PEM
 is in a jwt-pq-specific encoding for now, so treat it as readable by
-jwt-pq only (see [SPEC.md](SPEC.md), "Known divergences").
+jwt-pq only (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md), "Known divergences").
 
 ### 2. Publish the public key next to your current one
 
@@ -104,7 +106,9 @@ further.
 ### 3. Teach every verifier to accept both
 
 Deploy this everywhere tokens are verified **before** changing the
-issuer. Each key is verified only under its own algorithm.
+issuer. Each key is verified only under its own algorithm, and the
+locally configured classical keys are checked first, so existing tokens
+never depend on fetching the JWKS.
 
 ```ruby
 CLASSICAL = { "rsa-2024" => { key: rsa_public_key, algorithm: "RS256" } }.freeze
@@ -117,13 +121,16 @@ def verify(token)
   _payload, header = JWT.decode(token, nil, false) # unverified: only `kid` is read
   kid = header["kid"]
 
-  if (pq_key = pq_keys[kid])
-    JWT.decode(token, pq_key, true, algorithms: [pq_key.algorithm])
-  elsif (classical = CLASSICAL[kid])
+  if (classical = CLASSICAL[kid])
     JWT.decode(token, classical[:key], true, algorithms: [classical[:algorithm]])
+  elsif (pq_key = pq_keys[kid])
+    JWT.decode(token, pq_key, true, algorithms: [pq_key.algorithm])
   else
     raise JWT::DecodeError, "unknown kid"
   end
+rescue JWT::PQ::Error => e
+  # JWKS unreachable or malformed: fail as a verification error, not a 500.
+  raise JWT::DecodeError, "could not load verification keys: #{e.message}"
 end
 ```
 
@@ -136,15 +143,18 @@ end
 `JWKSet.fetch` caches for five minutes by default and skips the classical
 entries in a mixed JWKS. Call it per request, as above, rather than once
 at boot: it returns the cached set, and a rotated key is picked up when
-the cache expires.
+the cache expires. It does not serve a stale set when a refresh fails, so
+an unreachable JWKS endpoint means ML-DSA tokens are rejected until it
+recovers; raise `cache_ttl:` if that trade-off is wrong for you.
 
 ### 4. Switch the issuer
 
 ```ruby
-token = JWT.encode(payload, key, "ML-DSA-65", { kid: key.jwk_thumbprint })
+token = JWT.encode(payload, key, key.algorithm, { kid: key.jwk_thumbprint })
 ```
 
-Always set `kid`; it is how verifiers find the key. If you can, switch a
+Pass `key.algorithm` so the `alg` always matches the key's parameter set,
+and always set `kid`; it is how verifiers find the key. If you can, switch a
 small share of traffic first and watch for verification failures and
 oversized-header errors (HTTP 400, 413 or 431).
 
