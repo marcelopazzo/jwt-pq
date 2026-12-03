@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Added
 
 - `Key#jwk_thumbprint_uri` and `JWK#thumbprint_uri` return the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) JWK Thumbprint URI (`urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>`) of an ML-DSA key. The `kid` emitted by `JWK#export` is unchanged, and `JWKSet#find` / `#[]` accept the URI as well as the bare thumbprint (#97)
@@ -214,7 +216,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.5.1...v0.6.0
