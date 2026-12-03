@@ -115,7 +115,7 @@ RSpec.describe JWT::PQ::JWKSet do
       end
     end
 
-    it "includes priv when requested" do
+    it "includes priv when requested", :seed_keygen do
       jwks = set.export(include_private: true)
       jwks[:keys].each { |jwk| expect(jwk[:priv]).to be_a(String) }
     end
@@ -142,7 +142,7 @@ RSpec.describe JWT::PQ::JWKSet do
       expect(parsed["keys"].first).not_to have_key("priv")
     end
 
-    it "emits private material via JSON.generate(set.export(include_private: true))" do
+    it "emits private material via JSON.generate(set.export(include_private: true))", :seed_keygen do
       parsed = JSON.parse(JSON.generate(set.export(include_private: true)))
       expect(parsed["keys"].first["priv"]).to be_a(String)
     end
@@ -177,7 +177,7 @@ RSpec.describe JWT::PQ::JWKSet do
       expect(restored[kid_a]).not_to be_private
     end
 
-    it "round-trips JWKS with private keys" do
+    it "round-trips JWKS with private keys", :seed_keygen do
       restored = described_class.import(original.export(include_private: true))
       expect(restored[kid_a]).to be_private
       expect(restored[kid_a].private_key).to eq(key_a.private_key)

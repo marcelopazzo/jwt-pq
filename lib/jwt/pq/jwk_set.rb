@@ -108,8 +108,15 @@ module JWT
       #   member that has a private component. Default: false.
       # @return [Hash{Symbol=>Array<Hash>}] a hash with a single `:keys`
       #   member, suitable for serialization with {#to_json}.
+      # @raise [KeyError] if `include_private` is true and a member has a
+      #   private key but no seed (see {JWK#export}).
       def export(include_private: false)
-        { keys: @keys.map { |k| JWK.new(k).export(include_private: include_private) } }
+        keys = @keys.map do |k|
+          JWK.new(k).export(include_private: include_private)
+        rescue KeyError => e
+          raise KeyError, "Cannot export key #{k.jwk_thumbprint}: #{e.message}"
+        end
+        { keys: keys }
       end
 
       # Serialize the set as a JWKS JSON document.

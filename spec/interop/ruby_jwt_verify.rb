@@ -5,7 +5,9 @@
 # `jose` library exported and verify the JWT it issued, using
 # JWT::PQ::JWK.import and JWT.decode. Also checks that a tampered token
 # and a key of another parameter set are rejected, and that both sides
-# compute the same RFC 7638 thumbprint.
+# compute the same RFC 7638 thumbprint. Finally imports jose's private
+# JWK (RFC 9964 seed `priv`), checks that jwt-pq derives the same key,
+# and signs a token with it that the public JWK verifies.
 
 require "jwt/pq"
 require "json"
@@ -66,6 +68,18 @@ cases.each do |name, data|
       interop_fail("#{name}: token was accepted with a #{other_name} key")
     end
   end
+
+  private_jwk = data.fetch("privateJwk")
+  private_key = JWT::PQ::JWK.import(private_jwk)
+  unless private_key.private? && private_key.public_key == key.public_key
+    interop_fail("#{name}: jose's private JWK did not import as the same key")
+  end
+  reexported = JWT::PQ::JWK.new(private_key).export(include_private: true)
+  interop_fail("#{name}: jwt-pq re-exported a different priv") unless reexported[:priv] == private_jwk["priv"]
+
+  own_token = JWT.encode({ "sub" => "from-jose-seed" }, private_key, name)
+  JWT.decode(own_token, key, true, algorithms: [name])
+  puts "Ruby imported jose's #{name} private JWK and signed with it"
 end
 
-puts "PASS: Ruby verified Node tokens, rejected tampered tokens and wrong keys, thumbprints agree"
+puts "PASS: Ruby verified Node tokens, rejected tampered tokens and wrong keys, thumbprints agree, private JWKs import"
