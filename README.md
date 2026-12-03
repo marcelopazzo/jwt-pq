@@ -293,15 +293,15 @@ The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific 
 
 ### Do not reuse the component keys
 
-A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid standalone signature under its own component key. jwt-pq rejects a token cut down to one part, because the signed header still says `EdDSA+ML-DSA-*` and under that algorithm both parts must verify.
+A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid signature under its own component key. A token cut down to one part is still rejected: by jwt-pq because under `EdDSA+ML-DSA-*` both parts must verify, and by any plain `EdDSA` or `ML-DSA-*` verifier that checks `alg`, because the signed header still says `EdDSA+ML-DSA-*`.
 
-That protection depends on the keys being used only for hybrid tokens:
+The risk is in trusting a component key by itself. A verifier that accepts plain `EdDSA` or `ML-DSA-*` tokens under that key accepts anything an attacker can forge by breaking that one algorithm, which removes the defense-in-depth the hybrid mode is for. So keep the keys for hybrid tokens only:
 
 - Do not publish or trust the Ed25519 or ML-DSA key of a `HybridKey` as a standalone `EdDSA` or `ML-DSA-*` verification key, in a JWKS or anywhere else.
 - Generate separate keys if you also issue plain `EdDSA` or `ML-DSA-*` tokens.
 - Pin the algorithm on verification: `algorithms: [key.hybrid_algorithm]`.
 
-A verifier that trusts a component key on its own accepts a token signed by that algorithm alone, which removes the defense-in-depth the hybrid mode is for.
+A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute hybrid verification keys through your own configuration, not by putting `hybrid_key.ml_dsa_key` in a JWKS: there it exports as a plain `ML-DSA-*` key and consumers will trust it as one.
 
 ## Correctness
 

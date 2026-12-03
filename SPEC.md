@@ -27,12 +27,15 @@ different signature construction. Tokens signed with `EdDSA+ML-DSA-*`
 verify only with jwt-pq; treat hybrid mode as experimental. The existing
 format will not change: if that draft is published, its algorithms will
 be added under their own `alg` names and `EdDSA+ML-DSA-*` will be
-deprecated under the compatibility policy below.
+deprecated (see the compatibility policy below).
 
-The two halves of a hybrid signature sign the same JWS signing input
-with no domain separation, so each half is also a valid standalone
-signature under its component key. The component keys of a `HybridKey`
-must not be trusted on their own for plain `EdDSA` or `ML-DSA-*`.
+The two halves of a hybrid signature sign the same JWS signing input,
+so each half is also a valid signature under its component key. The
+signed header still carries the hybrid `alg`, so a token cut down to
+one half passes only a verifier that does not check `alg`. The
+component keys of a `HybridKey` must still not be trusted on their own
+for plain `EdDSA` or `ML-DSA-*`: a verifier that does so accepts tokens
+forged by breaking that one algorithm.
 
 ## What matches the specs
 
@@ -107,8 +110,11 @@ that introduced it.
 The ML-DSA wire format is now fixed by RFC 9964, so the `alg`, `kty`,
 and `pub` values jwt-pq emits are stable. Changes are still expected in
 two places: closing the private-key divergences above, and the hybrid
-mode, which will follow `draft-ietf-jose-pq-composite-sigs` once it
-settles. Our policy for those changes:
+mode. Once `draft-ietf-jose-pq-composite-sigs` settles, its algorithms
+will be added under their own `alg` names next to `EdDSA+ML-DSA-*`,
+whose format stays as it is and which will then be deprecated. Removing
+a deprecated algorithm is a breaking change and ships under the same
+rules. Our policy for those changes:
 
 1. **Pre-1.0 (current).** A breaking change in a tracked draft that requires
    a wire-format change — renamed `kty`, renamed `alg`, field moved to

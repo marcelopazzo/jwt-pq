@@ -38,8 +38,8 @@ long-lived tokens first.
 verifier.** `ML-DSA-*` is standardized in
 [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) and verifies with
 any conforming library. The hybrid `EdDSA+ML-DSA-*` mode is specific to
-jwt-pq and will change to follow the IETF's hybrid format once that is
-published (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md)).
+jwt-pq; the IETF's hybrid format, once published, would be added under
+its own `alg` names and this mode then deprecated (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md)).
 
 **Check that your tokens still fit.** ML-DSA signatures are large. A
 118-byte claims set with a 43-character `kid` produces, per algorithm:

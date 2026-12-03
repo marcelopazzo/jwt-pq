@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- README, `SECURITY.md` and `SPEC.md` now state that the component keys of a `HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification. Each half of an `EdDSA+ML-DSA-*` signature is a valid standalone signature over the same input, so a verifier that trusts a component key by itself loses the protection of the other algorithm. The documentation also now says the existing hybrid format will not change: algorithms from `draft-ietf-jose-pq-composite-sigs` would be added under their own `alg` names (#89)
+- README, `SECURITY.md` and `SPEC.md` now state that the component keys of a `HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification, and must not be published in a JWKS: a verifier that trusts a component key by itself loses the protection of the other algorithm. README, `SPEC.md` and `MIGRATING.md` also now say the existing hybrid format will not change: algorithms from `draft-ietf-jose-pq-composite-sigs` would be added under their own `alg` names (#89)
 
 ## [0.6.2] - 2026-12-03
 
