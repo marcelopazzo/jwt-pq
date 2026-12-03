@@ -26,9 +26,9 @@ module JWT
       #
       # - HTTPS only (pass `allow_http: true` to override for development).
       # - Redirects are rejected; update the URL to the canonical location.
-      # - Response body is capped at 1 MB (`max_body_bytes`); ML-DSA public
-      #   keys are ~1.3–2.6 KB each, so 1 MB already allows several hundred
-      #   rotation candidates.
+      # - Response body is capped at 1 MB (`max_body_bytes`); an ML-DSA
+      #   public JWK is about 1.8–3.5 KB of JSON, so 1 MB already allows
+      #   roughly 295 ML-DSA-87 keys.
       # - Read/open timeouts default to 5 seconds.
       # - Failures raise {JWKSFetchError}; parse errors on the fetched body
       #   surface as {KeyError} from {JWKSet.import}.

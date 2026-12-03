@@ -41,27 +41,33 @@ any conforming library. The hybrid `EdDSA+ML-DSA-*` mode is specific to
 jwt-pq and will change to follow the IETF's hybrid format once that is
 published (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md)).
 
-**Check that your tokens still fit.** ML-DSA signatures are large. The
-same four-claim payload produces:
+**Check that your tokens still fit.** ML-DSA signatures are large. A
+118-byte claims set with a 43-character `kid` produces, per algorithm:
 
-| Algorithm | Token size |
+| Algorithm | Token size (bytes) |
 |---|---|
-| RS256 | ~0.5 KB |
-| ML-DSA-44 | ~3.4 KB |
-| ML-DSA-65 | ~4.6 KB |
-| ML-DSA-87 | ~6.4 KB |
+| ES256 or EdDSA | 336 |
+| RS256 (2048-bit) | 592 |
+| ML-DSA-44 | 3,482 |
+| ML-DSA-65 | 4,667 |
+| ML-DSA-87 | 6,425 |
 
 Things that commonly break:
 
-- **Cookies.** Browsers cap a cookie at about 4 KB, counting its name
-  and attributes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and an
+- **Cookies.** Browsers cap a cookie's name and value together at about
+  4,096 bytes. ML-DSA-65 and ML-DSA-87 tokens do not fit, and an
   ML-DSA-44 token fits only with a very small payload. For all three,
   keep the token server-side and put a session identifier in the cookie
   instead.
 - **Header limits.** Proxies and application servers cap request header
-  size, often at 8 KB per header line. A token in `Authorization` plus
-  your other headers has to fit; check every hop.
+  size, often at 8,192 bytes per header line. A token in
+  `Authorization` plus your other headers has to fit; check every hop.
 - **Logs, URLs and caches** that assumed tokens of a few hundred bytes.
+
+The README's
+[Token size](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#token-size)
+section has the same measurements with signature, header-line, hybrid
+token and JWKS entry sizes.
 
 Signing and verification are also slower than Ed25519 (see the
 [performance table](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#performance)), though still thousands of
