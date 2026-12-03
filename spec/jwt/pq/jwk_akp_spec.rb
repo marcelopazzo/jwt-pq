@@ -135,6 +135,12 @@ RSpec.describe JWT::PQ::JWK::AKP do
       jwk = JWT::JWK.new(key)
 
       expect { jwk.parameters[:pub] = "x" }.to raise_error(FrozenError)
+      expect { jwk[:pub].replace("x") }.to raise_error(FrozenError)
+
+      input = JWT::JWK.new(key).export.transform_keys(&:to_s).transform_values(&:dup)
+      imported = JWT::JWK.import(input)
+      input["pub"].replace("x")
+      expect(imported[:pub]).not_to eq("x")
     end
 
     it "raises an encode error for a JWK whose key material is malformed" do

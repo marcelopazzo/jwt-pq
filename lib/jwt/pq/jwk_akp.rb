@@ -42,7 +42,7 @@ module JWT
 
           key_params = extract_key_params(key)
           check_jwk_params!(key_params, params)
-          super(options, key_params.merge(params))
+          super(options, freeze_public_members(key_params.merge(params)))
         end
 
         # @return [JWT::PQ::Key] the public key, built on first use.
@@ -149,6 +149,14 @@ module JWT
 
         # A private key without a seed has no RFC 9964 `priv`: keep the Key
         # itself for signing, and refuse to export it as a private JWK.
+        # Own frozen copies of the members that identify the key, so the
+        # thumbprint and export cannot drift from a key already built.
+        # `priv` is left as given: a frozen copy of it could not be wiped.
+        def freeze_public_members(params)
+          %i[kty alg pub].each { |m| params[m] = params[m].dup.freeze if params[m].is_a?(String) }
+          params
+        end
+
         # ruby-jwt finds the class with `kty.to_s`, so a Symbol kty is fine.
         def params_from_hash(hash)
           params = hash.transform_keys(&:to_sym)
