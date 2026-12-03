@@ -31,8 +31,12 @@ deprecated (see the compatibility policy below).
 
 The two halves of a hybrid signature sign the same JWS signing input,
 so each half is also a valid signature under its component key. The
-signed header still carries the hybrid `alg`, so a token cut down to
-one half passes only a verifier that does not check `alg`. The
+signed header still carries the hybrid `alg`. A token cut down to one
+half is therefore rejected by a plain `EdDSA` or `ML-DSA-*` verifier
+that does not allow the hybrid `alg`, and by a hybrid verifier that
+requires both halves to verify, as jwt-pq does. It passes only a
+verifier that ignores `alg`, or one that accepts the hybrid `alg` but
+checks only one half. The
 component keys of a `HybridKey` must still not be trusted on their own
 for plain `EdDSA` or `ML-DSA-*`: a verifier that does so accepts tokens
 forged by breaking that one algorithm.
@@ -143,6 +147,16 @@ rules. Our policy for those changes:
    `alg`, `kty`, or `pub` values jwt-pq already emitted. The exception
    is private-key serialization, where jwt-pq has not yet moved to the
    RFC encodings — see "Known divergences" above.)
+
+5. **Hybrid mode.** Rule 4 does not apply to `EdDSA+ML-DSA-*`: it is
+   jwt-pq's own format, not an earlier revision of
+   `draft-ietf-jose-pq-composite-sigs`, so it is never renamed or
+   re-encoded. The draft's algorithms are added under their own `alg`
+   names, and `EdDSA+ML-DSA-*` is deprecated in that same release.
+   Throughout the deprecation, existing hybrid tokens keep verifying with
+   their existing keys. Support is removed no earlier than the next
+   breaking release after the deprecation: a minor pre-1.0, a major
+   post-1.0.
 
 ## Reporting divergences
 

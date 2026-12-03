@@ -293,7 +293,7 @@ The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific 
 
 ### Do not reuse the component keys
 
-A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid signature under its own component key. A token cut down to one part is still rejected: by jwt-pq because under `EdDSA+ML-DSA-*` both parts must verify, and by any plain `EdDSA` or `ML-DSA-*` verifier that checks `alg`, because the signed header still says `EdDSA+ML-DSA-*`.
+A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid signature under its own component key. A token cut down to one part is still rejected: by jwt-pq, because under `EdDSA+ML-DSA-*` both parts must verify, and by any plain `EdDSA` or `ML-DSA-*` verifier whose allowed algorithms do not include `EdDSA+ML-DSA-*`, because the signed header still says `EdDSA+ML-DSA-*`. It would pass only a verifier that ignores `alg`, or one that accepts `EdDSA+ML-DSA-*` but checks only one part.
 
 The risk is in trusting a component key by itself. A verifier that accepts plain `EdDSA` or `ML-DSA-*` tokens under that key accepts anything an attacker can forge by breaking that one algorithm, which removes the defense-in-depth the hybrid mode is for. So keep the keys for hybrid tokens only:
 
