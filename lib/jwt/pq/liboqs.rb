@@ -19,18 +19,51 @@ module JWT
       OQS_ERROR = -1
 
       def self.lib_path
-        # 1. Explicit path from environment. An empty or whitespace-only
-        #    value (an unset variable interpolated in a script, a compose
-        #    entry with no value) is treated as unset.
-        explicit = ENV.fetch("OQS_LIB", "").strip
-        return explicit unless explicit.empty?
-
+        # 1. Explicit path from environment
         # 2. Vendored library (compiled during gem install)
-        vendored = vendored_lib_path
-        return vendored if vendored
-
         # 3. System library
-        "oqs"
+        explicit_lib_path || vendored_lib_path || "oqs"
+      end
+
+      # The path given in OQS_LIB, or nil. An empty or whitespace-only
+      # value (an unset variable interpolated in a script, a compose entry
+      # with no value) is treated as unset.
+      def self.explicit_lib_path
+        explicit = ENV.fetch("OQS_LIB", "").strip
+        explicit unless explicit.empty?
+      end
+      private_class_method :explicit_lib_path
+
+      # Message for a library that could not be loaded at all, worded for
+      # where the path came from.
+      def self.load_error_message(error)
+        if (explicit = explicit_lib_path)
+          "Could not load the liboqs library named by OQS_LIB (#{explicit}). " \
+            "Check the path, or unset OQS_LIB to use the library bundled with jwt-pq. " \
+            "Original error: #{error.message}"
+        else
+          "liboqs not found. The vendored library may not have been compiled " \
+            "during gem install. Ensure cmake and a C compiler are installed, " \
+            "then reinstall: gem install jwt-pq. Alternatively, install liboqs " \
+            "manually and set OQS_LIB to the full path. " \
+            "Original error: #{error.message}"
+        end
+      end
+
+      # Message for a library that loaded but lacks the OQS_SIG functions.
+      def self.missing_symbol_message(error)
+        loaded, hint =
+          if (explicit = explicit_lib_path)
+            ["the library named by OQS_LIB (#{explicit})", "Check OQS_LIB."]
+          elsif (vendored = vendored_lib_path)
+            ["the vendored library (#{vendored})", "Reinstall jwt-pq to rebuild it."]
+          else
+            ["the system liboqs",
+             "Upgrade it, or reinstall jwt-pq without --use-system-libraries to build the bundled one."]
+          end
+
+        "liboqs was loaded from #{loaded}, but it does not provide the expected " \
+          "signature API (#{error.message}). #{hint}"
       end
 
       def self.vendored_lib_path
@@ -46,12 +79,7 @@ module JWT
         ffi_lib lib_path
       rescue LoadError => e
         # :nocov: — reached only when liboqs is missing at module load
-        raise JWT::PQ::LiboqsError,
-              "liboqs not found. The vendored library may not have been compiled " \
-              "during gem install. Ensure cmake and a C compiler are installed, " \
-              "then reinstall: gem install jwt-pq. Alternatively, install liboqs " \
-              "manually and set OQS_LIB to the full path. " \
-              "Original error: #{e.message}"
+        raise JWT::PQ::LiboqsError, load_error_message(e)
         # :nocov:
       end
 
@@ -78,10 +106,7 @@ module JWT
                                             pointer size_t pointer], :int
       rescue FFI::NotFoundError => e
         # :nocov: — reached only when the loaded library lacks the OQS_SIG API
-        raise JWT::PQ::LiboqsError,
-              "The liboqs library that was loaded does not provide the expected " \
-              "signature API (#{e.message}). Check OQS_LIB, or reinstall jwt-pq " \
-              "to rebuild the vendored library."
+        raise JWT::PQ::LiboqsError, missing_symbol_message(e)
         # :nocov:
       end
     end
