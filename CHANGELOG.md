@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Key#jwk_thumbprint_uri` and `JWK#thumbprint_uri` return the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) JWK Thumbprint URI (`urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>`) of an ML-DSA key. The `kid` emitted by `JWK#export` is unchanged, and `JWKSet#find` / `#[]` accept the URI as well as the bare thumbprint (#97)
+- Specs check the RFC 7638 thumbprint of the three RFC 9964 Appendix A.1 example keys against the `kid` values the RFC publishes (#97)
 - `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and from then on one refresh is attempted per 30 seconds until one succeeds. `on_stale:` is called with the error and the set's age on each failed attempt; an exception it raises is reported on `$stderr` and ignored, so the callback must not block (a deadline that fires inside it can be dropped). Off by default, so existing callers see no change (#93)
 
 ### Changed
 
+- `Key#jwk_thumbprint` and `JWK#thumbprint` return a frozen string. The value is memoized on the key, and a caller that mutated it changed the key's `kid` for everyone else (#97)
 - `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and `resolv` DNS failures. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `IOError`, `Net::*`, `Zlib::*` or `Resolv::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
 - README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#88)
 

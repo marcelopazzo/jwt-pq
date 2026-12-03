@@ -115,6 +115,90 @@ RSpec.describe JWT::PQ::JWK do
     end
   end
 
+  describe "RFC 9964 Appendix A.1 example keys" do
+    fixture_path = File.expand_path("../../fixtures/rfc9964_appendix_a1_jwks.json", __dir__)
+    examples = JSON.parse(File.read(fixture_path)).fetch("keys")
+
+    it "has one example key per parameter set" do
+      algs = JSON.parse(File.read(File.expand_path("../../fixtures/rfc9964_appendix_a1_jwks.json", __dir__)))
+                 .fetch("keys").map { |jwk| jwk["alg"] }
+
+      expect(algs).to match_array(described_class::ALGORITHMS)
+    end
+
+    examples.each do |example|
+      context "with #{example["alg"]}" do
+        let(:key) { described_class.import(example) }
+
+        it "computes the published kid as the RFC 7638 thumbprint" do
+          expect(described_class.new(key).thumbprint).to eq(example["kid"])
+        end
+
+        it "builds the RFC 9278 thumbprint URI from the published kid" do
+          expected = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:#{example["kid"]}"
+
+          expect(key.jwk_thumbprint_uri).to eq(expected)
+          expect(described_class.new(key).thumbprint_uri).to eq(expected)
+        end
+      end
+    end
+  end
+
+  describe "#thumbprint_uri" do
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
+    let(:public_key) { JWT::PQ::Key.from_public_key(key.algorithm, key.public_key) }
+
+    it "is the RFC 9278 prefix followed by the thumbprint" do
+      expect(described_class.new(key).thumbprint_uri)
+        .to eq("urn:ietf:params:oauth:jwk-thumbprint:sha-256:#{key.jwk_thumbprint}")
+    end
+
+    it "agrees with Key#jwk_thumbprint_uri for a key with a private part" do
+      expect(described_class.new(key).thumbprint_uri).to eq(key.jwk_thumbprint_uri)
+    end
+
+    it "agrees with Key#jwk_thumbprint_uri for a public-only key" do
+      expect(described_class.new(public_key).thumbprint_uri).to eq(public_key.jwk_thumbprint_uri)
+    end
+
+    it "is the same for the public-only and the private form of a key" do
+      expect(public_key.jwk_thumbprint_uri).to eq(key.jwk_thumbprint_uri)
+    end
+
+    it "is not affected by a caller changing a URI it was given" do
+      expected = key.jwk_thumbprint_uri.dup
+      key.jwk_thumbprint_uri << "tampered"
+
+      expect(key.jwk_thumbprint_uri).to eq(expected)
+    end
+
+    it "is protected from a caller changing the thumbprint, which is frozen" do
+      expect { key.jwk_thumbprint << "tampered" }.to raise_error(FrozenError)
+      expect(described_class.new(key).thumbprint).to be_frozen
+    end
+
+    it "resolves in a JWKSet, like the bare thumbprint" do
+      jwks = JWT::PQ::JWKSet.new([key])
+
+      expect(jwks[key.jwk_thumbprint_uri]).to equal(key)
+      expect(jwks.find(key.jwk_thumbprint_uri)).to equal(key)
+      expect(jwks["urn:ietf:params:oauth:jwk-thumbprint:sha-256:unknown"]).to be_nil
+      expect(jwks["urn:ietf:params:oauth:jwk-thumbprint:sha-512:#{key.jwk_thumbprint}"]).to be_nil
+      expect(jwks[nil]).to be_nil
+    end
+
+    it "works as an explicit kid header" do
+      token = JWT.encode({ "sub" => "x" }, key, key.algorithm, { kid: key.jwk_thumbprint_uri })
+      _payload, header = JWT.decode(token, public_key, true, algorithms: [key.algorithm])
+
+      expect(header["kid"]).to eq(key.jwk_thumbprint_uri)
+    end
+
+    it "does not change the kid that export emits" do
+      expect(described_class.new(key).export[:kid]).to eq(key.jwk_thumbprint)
+    end
+  end
+
   describe "validation" do
     it "raises for missing kty" do
       expect { described_class.import({ "alg" => "ML-DSA-44", "pub" => "abc" }) }

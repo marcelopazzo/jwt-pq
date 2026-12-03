@@ -174,9 +174,26 @@ module JWT
       # worst recomputes the same deterministic string; the `||=`
       # assignment is a single atomic reference write on MRI.
       #
-      # @return [String] base64url-encoded SHA-256 thumbprint.
+      # @return [String] base64url-encoded SHA-256 thumbprint (frozen).
       def jwk_thumbprint
-        @jwk_thumbprint ||= JWT::PQ::JWK.compute_thumbprint(@algorithm, @public_key)
+        @jwk_thumbprint ||= JWT::PQ::JWK.compute_thumbprint(@algorithm, @public_key).freeze
+      end
+
+      # RFC 9278 JWK Thumbprint URI for this key: the URI form of
+      # {#jwk_thumbprint}, which also names the hash algorithm.
+      #
+      # Use it where a key has to be identified by a URI, for example
+      # as the `sub` or `iss` of a self-issued token, or as an explicit
+      # `kid`. {JWK#export} keeps emitting the bare thumbprint as `kid`.
+      #
+      # @example
+      #   key.jwk_thumbprint_uri
+      #   # => "urn:ietf:params:oauth:jwk-thumbprint:sha-256:Suiu29qb..."
+      #
+      # @return [String] a new string on each call.
+      # @see https://www.rfc-editor.org/rfc/rfc9278 RFC 9278
+      def jwk_thumbprint_uri
+        "#{JWT::PQ::JWK::THUMBPRINT_URI_PREFIX}#{jwk_thumbprint}"
       end
 
       # Import a Key from a PEM string.

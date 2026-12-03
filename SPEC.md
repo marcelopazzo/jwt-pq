@@ -14,6 +14,7 @@ Last reviewed: **2026-12-03**.
 | [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/)                                   | Fully-Specified Algorithms for JOSE and COSE — underlies the `AKP` key type concept            | Final (October 2025)        |
 | [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) / [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517) / [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518) / [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) | JWS wire format, JWK structure, `alg` registration, JWK thumbprints                            | Final                       |
 | [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/)                                   | ML-DSA for JOSE and COSE — the `AKP` (`"Algorithm Key Pair"`) JWK key type, the JWS `alg` names (`ML-DSA-44/65/87`), and the JWK Thumbprint members | Final (May 2026); was `draft-ietf-cose-dilithium` |
+| [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)                                      | JWK Thumbprint URI — the `urn:ietf:params:oauth:jwk-thumbprint:sha-256:` form returned by `Key#jwk_thumbprint_uri` | Final (August 2022)         |
 | [RFC 9881](https://datatracker.ietf.org/doc/rfc9881/)                                   | ML-DSA algorithm identifiers for X.509 — the OIDs and the SPKI / PKCS#8 encodings behind `to_pem` / `from_pem` | Final (October 2025)        |
 
 The hybrid mode (`EdDSA+ML-DSA-*`) is jwt-pq's own convention —
@@ -40,9 +41,11 @@ Everything a verifier touches is implemented to RFC 9964:
 How this is checked: verification runs against the NIST ACVP known-answer
 vectors for all three parameter sets. The cross-language interop workflow
 checks ML-DSA-65 only, against `dilithium-py`: raw message signatures in
-both directions, and decoding the `pub` member of an exported JWK. JWS
-tokens, ML-DSA-44/87, thumbprints, and SPKI PEMs are not yet checked
-against a second implementation.
+both directions, and decoding the `pub` member of an exported JWK.
+Thumbprints are checked for all three parameter sets against the `kid`
+values RFC 9964 publishes for its Appendix A.1 example keys. JWS tokens,
+ML-DSA-44/87 signatures and JWK `pub` decoding, and SPKI PEMs are not
+yet checked against a second implementation.
 
 ## Known divergences from the specs
 

@@ -32,6 +32,9 @@ module JWT
       # Value of the `kty` field for all ML-DSA JWKs.
       KTY = "AKP"
 
+      # Prefix of an RFC 9278 JWK Thumbprint URI for a SHA-256 thumbprint.
+      THUMBPRINT_URI_PREFIX = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:"
+
       # @return [JWT::PQ::Key] the wrapped key.
       attr_reader :key
 
@@ -134,6 +137,15 @@ module JWT
       # @return [String] base64url-encoded SHA-256 thumbprint.
       def thumbprint
         @key.jwk_thumbprint
+      end
+
+      # The RFC 9278 JWK Thumbprint URI: the URI form of {#thumbprint}.
+      #
+      # @return [String] `urn:ietf:params:oauth:jwk-thumbprint:sha-256:`
+      #   followed by the thumbprint.
+      # @see JWT::PQ::Key#jwk_thumbprint_uri
+      def thumbprint_uri
+        @key.jwk_thumbprint_uri
       end
 
       # Compute an RFC 7638 thumbprint from algorithm + public key bytes
