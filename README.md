@@ -99,12 +99,17 @@ The hybrid signature is a concatenation of `Ed25519 (64 bytes) || ML-DSA`, store
 ```ruby
 # Export
 pub_pem  = key.to_pem          # SPKI format
-priv_pem = key.private_to_pem  # PKCS#8 format
+priv_pem = key.private_to_pem  # PKCS#8 container, jwt-pq-specific contents (see below)
 
 # Import
 pub_key  = JWT::PQ::Key.from_pem(pub_pem)
 full_key = JWT::PQ::Key.from_pem_pair(public_pem: pub_pem, private_pem: priv_pem)
 ```
+
+Public PEMs are standard SPKI. Private PEMs, and the `priv` member of a
+private JWK, are not yet in the RFC 9881 / RFC 9964 encodings: use them
+only to move keys between jwt-pq processes, not with OpenSSL or other
+libraries. See [SPEC.md](SPEC.md#known-divergences-from-the-specs).
 
 ### JWK
 
@@ -117,6 +122,7 @@ jwk.export
 
 jwk.export(include_private: true)
 # => { kty: "AKP", alg: "ML-DSA-65", pub: "...", priv: "...", kid: "..." }
+# `priv` is jwt-pq-specific for now — see the note under "PEM serialization"
 
 # Import
 restored = JWT::PQ::JWK.import(jwk_hash)
@@ -227,12 +233,12 @@ at 1 MB, 5 s timeouts. Network/HTTP failures raise
 
 The hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
 
-The `alg` header values follow a `ClassicAlg+PQAlg` convention. The IETF draft [`draft-ietf-cose-dilithium`](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/) is still evolving — these values may change in future versions to align with the final standard.
+The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: hybrid tokens verify only with this gem. The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental — it will change to follow that draft. If you need interoperability today, use plain `ML-DSA-*`.
 
 ## Correctness
 
 - **NIST ACVP known-answer tests.** `spec/jwt/pq/kat_spec.rb` runs the full sigVer KAT subset shipped with liboqs against `JWT::PQ::Key#verify` for ML-DSA-44/65/87, covering both positive and negative cases. These vectors are executed in CI on every push. (sigGen KATs are not used because FIPS 204 specifies hedged signing with internal randomness, which makes signature output non-deterministic.)
-- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow signs with `jwt-pq` and verifies with [`dilithium-py`](https://pypi.org/project/dilithium-py/), and vice versa, for all three parameter sets. It runs on every push and weekly on `cron`.
+- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow signs with `jwt-pq` and verifies with [`dilithium-py`](https://pypi.org/project/dilithium-py/), and vice versa, for ML-DSA-65 raw message signatures, and checks that an exported JWK's `pub` decodes to a working public key. It runs on every push and weekly on `cron`.
 
 ## Performance
 
@@ -253,13 +259,15 @@ ML-DSA operations are delegated to [liboqs](https://github.com/open-quantum-safe
 
 ## Specification tracking
 
-jwt-pq targets the current IETF specs for JOSE/COSE post-quantum signatures:
+jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum signatures:
 
-- [`draft-ietf-cose-dilithium`](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/) — ML-DSA in JOSE/COSE, including the `AKP` key type *(draft)*
+- [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) — ML-DSA in JOSE/COSE, including the `AKP` key type *(published May 2026)*
 - [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/) — Fully-Specified Algorithms for JOSE and COSE *(published October 2025)*
 - [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) — ML-DSA itself *(final)*
 
-See [SPEC.md](SPEC.md) for the full tracked-specs table, the current-draft revisions the shipped `alg`/`kty` values target, the hybrid-mode convention, known divergences, and the compatibility policy for draft transitions and the eventual RFC finalization.
+Signatures, public keys, public JWKs, and thumbprints conform to RFC 9964. Private-key serialization (JWK `priv` and PKCS#8 PEM) does not yet. A private JWK's `priv` holds the expanded private key, where RFC 9964 requires the 32-byte seed. A private PEM holds the expanded key too, which RFC 9881 permits, but without the inner DER encoding the RFC defines. Private keys exported by jwt-pq should therefore only be re-imported by jwt-pq.
+
+See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the hybrid-mode convention, and the compatibility policy.
 
 ## Thread safety
 

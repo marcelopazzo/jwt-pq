@@ -79,7 +79,7 @@ RSpec.describe JWT::PQ::JWK do
         end
 
         # Independent RFC 7638 thumbprint calculation, following the AKP
-        # required-members list from draft-ietf-cose-dilithium: alg, kty, pub.
+        # required-members list from RFC 9964: alg, kty, pub.
         # Any divergence here (field order, field name, JSON canonicalization,
         # hash, encoding) would break interop with other AKP implementations.
         it "matches an independent RFC 7638 computation over (alg, kty, pub)" do
