@@ -161,9 +161,12 @@ end
 `JWKSet.fetch` caches for five minutes by default and skips the classical
 entries in a mixed JWKS. Call it per request, as above, rather than once
 at boot: it returns the cached set, and a rotated key is picked up when
-the cache expires. It does not serve a stale set when a refresh fails, so
-an unreachable JWKS endpoint means ML-DSA tokens are rejected until it
-recovers; raise `cache_ttl:` if that trade-off is wrong for you.
+the cache expires. By default it does not serve a stale set when a
+refresh fails, so an unreachable JWKS endpoint means ML-DSA tokens are
+rejected until it recovers. If that trade-off is wrong for you, pass
+`stale_if_error:` to keep using the last good set for a bounded time
+(see "Riding out a JWKS outage" in the
+[README](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#riding-out-a-jwks-outage)).
 
 ### 4. Switch the issuer
 

@@ -199,8 +199,10 @@ module JWT
       # repeated hits on the same URL within `cache_ttl` seconds return
       # the in-memory set without touching the network.
       #
-      # See {Loader} for the full option reference (cache TTL, timeouts,
-      # body-size cap, HTTPS enforcement, ETag-based revalidation).
+      # See {Loader#fetch} for the full option reference (cache TTL,
+      # timeouts, body-size cap, HTTPS enforcement, ETag-based
+      # revalidation, and `stale_if_error:` for serving the last good set
+      # when a refresh fails).
       #
       # @example Verify a token using a remote JWKS
       #   jwks = JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
