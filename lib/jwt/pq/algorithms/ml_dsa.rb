@@ -34,6 +34,12 @@ module JWT
               "Use JWT::PQ::Key.generate(:#{alg_symbol}) to create a key."
             )
           end
+          # A key of another parameter set cannot have produced this
+          # signature. Return false rather than raise: ruby-jwt calls
+          # verify once per candidate key (and per allowed algorithm), and
+          # a raise here would stop it before it reached the right one.
+          return false unless verification_key.algorithm == alg
+
           verification_key.verify(data, signature)
         # :nocov: — defensive rescue; Key#verify returns bool, does not raise PQ::Error in practice
         rescue JWT::PQ::Error
@@ -47,6 +53,8 @@ module JWT
           case key
           when JWT::PQ::Key
             raise_sign_error!("Private key required for signing") unless key.private?
+            raise_sign_error!(mismatch_message(key)) unless key.algorithm == alg
+
             key
           else
             raise_sign_error!(
@@ -54,6 +62,13 @@ module JWT
               "Use JWT::PQ::Key.generate(:#{alg_symbol}) to create a key."
             )
           end
+        end
+
+        # The `alg` a token carries must name the parameter set of the key
+        # it is signed or verified with. Without this check an ML-DSA-65
+        # key would happily sign or verify a token labelled ML-DSA-44.
+        def mismatch_message(key)
+          "Algorithm mismatch: key is #{key.algorithm} but the token alg is #{alg}"
         end
 
         def alg_symbol

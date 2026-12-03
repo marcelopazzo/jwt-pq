@@ -68,4 +68,56 @@ RSpec.describe JWT::PQ::Algorithms::MlDsa do
       end
     end
   end
+
+  describe "binding between the alg header and the key's parameter set" do
+    let(:payload) { { "sub" => "1234567890" } }
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_65) }
+
+    def b64(bytes)
+      Base64.urlsafe_encode64(bytes, padding: false)
+    end
+
+    # A token whose header claims `alg` but whose signature was produced by
+    # `signing_key`, built by hand because JWT.encode refuses to emit one.
+    def mislabelled_token(alg, signing_key)
+      signing_input = [b64(JSON.generate({ alg: alg })), b64(JSON.generate(payload))].join(".")
+      "#{signing_input}.#{b64(signing_key.sign(signing_input))}"
+    end
+
+    it "refuses to sign under an alg that does not match the key" do
+      expect do
+        JWT.encode(payload, key, "ML-DSA-44")
+      end.to raise_error(JWT::EncodeError, /ML-DSA-65.*ML-DSA-44|ML-DSA-44.*ML-DSA-65/)
+    end
+
+    it "rejects a validly signed token whose alg does not match the key" do
+      token = mislabelled_token("ML-DSA-44", key)
+
+      expect do
+        JWT.decode(token, key, true, algorithms: ["ML-DSA-44"])
+      end.to raise_error(JWT::VerificationError)
+    end
+
+    it "tries every key when given keys of different parameter sets" do
+      other = JWT::PQ::Key.generate(:ml_dsa_44)
+      token = JWT.encode(payload, key, "ML-DSA-65")
+
+      decoded, = JWT.decode(token, [other, key], true, algorithms: %w[ML-DSA-44 ML-DSA-65])
+      expect(decoded).to eq(payload)
+    end
+
+    it "returns false, not an error, from valid_signature? with an allow-list" do
+      header, body, signature = JWT.encode(payload, key, "ML-DSA-65").split(".")
+      tampered = JWT::EncodedToken.new("#{header}.#{body}.#{signature.reverse}")
+
+      expect(tampered.valid_signature?(algorithm: %w[ML-DSA-44 ML-DSA-65], key: key)).to be(false)
+    end
+
+    it "still accepts a hand-built token whose alg matches the key" do
+      token = mislabelled_token("ML-DSA-65", key)
+
+      decoded, = JWT.decode(token, key, true, algorithms: ["ML-DSA-65"])
+      expect(decoded).to eq(payload)
+    end
+  end
 end

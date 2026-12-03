@@ -129,8 +129,19 @@ File.write("jwks.json", jwks.to_json)
 jwks = JWT::PQ::JWKSet.import(JSON.parse(fetch_jwks))
 _payload, header = JWT.decode(token, nil, false)        # unverified peek
 key = jwks[header["kid"]] or raise "unknown kid"
-payload, = JWT.decode(token, key, true, algorithms: [header["alg"]])
+payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
 ```
+
+> [!WARNING]
+> Always take `algorithms:` from the key you resolved (`key.algorithm`) or
+> from your own configuration — never from the token's header. The header
+> is attacker-controlled until the signature is verified: passing
+> `algorithms: [header["alg"]]` lets a forged token with `"alg": "none"`
+> and no signature decode successfully. Versions of this README up to
+> 0.6.1 showed that unsafe form; if you copied it, change it.
+>
+> For a `JWT::PQ::HybridKey`, the JWT algorithm is `key.hybrid_algorithm`
+> (`"EdDSA+ML-DSA-65"`); `key.algorithm` returns only the ML-DSA half.
 
 Members are indexed by their RFC 7638 thumbprint (the same value
 `JWK#export` emits as `kid`). Remember to set the `kid` header when
@@ -172,7 +183,7 @@ jwks = JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
 
 _payload, header = JWT.decode(token, nil, false)
 key = jwks[header["kid"]] or raise "unknown kid"
-payload, = JWT.decode(token, key, true, algorithms: [header["alg"]])
+payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
 ```
 
 The cache is process-global and keyed by URL, so repeated calls inside

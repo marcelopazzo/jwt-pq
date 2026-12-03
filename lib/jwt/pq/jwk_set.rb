@@ -20,7 +20,7 @@ module JWT
     #   jwks = JWT::PQ::JWKSet.import(JSON.parse(fetch_jwks))
     #   _payload, header = JWT.decode(token, nil, false) # unverified peek
     #   key = jwks[header["kid"]] or raise "unknown kid"
-    #   payload, = JWT.decode(token, key, true, algorithms: [header["alg"]])
+    #   payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
     #
     # The set indexes members by their RFC 7638 JWK Thumbprint, which is the
     # `kid` {JWK#export} emits. If you import a JWKS that uses custom (non-
@@ -206,7 +206,7 @@ module JWT
       #   jwks = JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
       #   _payload, header = JWT.decode(token, nil, false)
       #   key = jwks[header["kid"]] or raise "unknown kid"
-      #   payload, = JWT.decode(token, key, true, algorithms: [header["alg"]])
+      #   payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
       #
       # By default, members with unknown `kty`/`alg` in the fetched
       # body are skipped (see {.import}); pass `strict: true` to make

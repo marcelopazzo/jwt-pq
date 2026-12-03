@@ -38,6 +38,7 @@ module JWT
             )
           end
           raise_sign_error!("Both Ed25519 and ML-DSA private keys required") unless signing_key.private?
+          raise_sign_error!(mismatch_message(signing_key)) unless signing_key.hybrid_algorithm == alg
 
           # Delegate to HybridKey#sign so the Ed25519 and ML-DSA halves
           # are taken atomically under the hybrid key's mutex — a
@@ -52,6 +53,9 @@ module JWT
               "Expected a JWT::PQ::HybridKey, got #{verification_key.class}."
             )
           end
+          # False, not a raise: ruby-jwt calls verify once per candidate
+          # key and per allowed algorithm, and must be able to move on.
+          return false unless verification_key.hybrid_algorithm == alg
 
           return false if signature.bytesize <= ED25519_SIG_SIZE
 
@@ -71,6 +75,14 @@ module JWT
         rescue JWT::PQ::Error
           false
           # :nocov:
+        end
+
+        # The hybrid `alg` a token carries must name the ML-DSA parameter
+        # set of the key it is signed with.
+        #
+        # @api private
+        def mismatch_message(key)
+          "Algorithm mismatch: key is #{key.hybrid_algorithm} but the token alg is #{alg}"
         end
 
         # Boolean-returning wrapper over `Ed25519::VerifyKey#verify`, which

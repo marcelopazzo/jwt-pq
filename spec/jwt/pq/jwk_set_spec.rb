@@ -303,4 +303,32 @@ RSpec.describe JWT::PQ::JWKSet do
       expect(set[header["kid"]]).to be_nil
     end
   end
+
+  describe "consumer flow — algorithm pinned to the resolved key" do
+    let(:payload) { { "sub" => "jwks-test" } }
+    let(:set) { described_class.new([key_a, key_b]) }
+
+    def b64(bytes)
+      Base64.urlsafe_encode64(bytes, padding: false)
+    end
+
+    def resolve_and_decode(token)
+      _, header = JWT.decode(token, nil, false)
+      key = set[header["kid"]] or raise "unknown kid"
+      JWT.decode(token, key, true, algorithms: [key.algorithm])
+    end
+
+    it "verifies a genuine token" do
+      token = JWT.encode(payload, key_b, "ML-DSA-65", { kid: kid_b })
+
+      decoded, = resolve_and_decode(token)
+      expect(decoded).to eq(payload)
+    end
+
+    it "rejects an unsigned alg=none token carrying a known kid" do
+      forged = [b64(JSON.generate({ alg: "none", kid: kid_b })), b64(JSON.generate({ sub: "admin" })), ""].join(".")
+
+      expect { resolve_and_decode(forged) }.to raise_error(JWT::IncorrectAlgorithm)
+    end
+  end
 end

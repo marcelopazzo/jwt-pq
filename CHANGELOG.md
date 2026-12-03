@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Documentation fix — action required if you copied the JWKS consumer example.** The README and YARD examples for resolving a verification key by `kid` passed `algorithms: [header["alg"]]` to `JWT.decode`, taking the allowed algorithm from the unverified token header. With that pattern a forged token carrying `"alg": "none"`, a known `kid`, and no signature decodes successfully. The examples now pin the algorithm to the resolved key (`algorithms: [key.algorithm]`; for a `HybridKey`, use `key.hybrid_algorithm`). The library code itself was not affected: decoding with a pinned algorithm list always rejected such tokens. If your code uses the old form, change it to `key.algorithm` or an explicit allow-list
+- The `ML-DSA-*` and `EdDSA+ML-DSA-*` algorithms now require the token's `alg` to match the key's parameter set. Previously an ML-DSA-65 key would sign a token labelled `ML-DSA-44` (and verify one), so a token could claim a parameter set it did not use. Signing with a mismatched key now raises `JWT::EncodeError`; on verification a mismatched key simply does not verify, so `JWT.decode` raises `JWT::VerificationError` unless another supplied key matches. Verifying against several keys or several allowed algorithms keeps working: each key is only tried under its own parameter set
+
 ## [0.6.1] - 2026-07-13
 
 ### Security
