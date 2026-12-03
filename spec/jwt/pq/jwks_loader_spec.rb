@@ -545,10 +545,69 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       expect(loader).to have_received(:perform_request).with(anything, nil, anything, anything).at_least(:once)
     end
 
-    it "accepts a fractional stale_if_error" do
+    it "honours a fractional stale_if_error" do
       first = prime_cache(stale_if_error: 0.5)
+      advance(300)
+      stub_http(server_error)
 
+      # 300 s old: expired, but inside the 300.5 s limit.
       expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 0.5)).to equal(first)
+
+      advance(1)
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 0.5) }
+        .to raise_error(JWT::PQ::JWKSFetchError)
+    end
+
+    it "does not turn a caller's own Timeout::Error into a stale hit" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request).and_raise(Timeout::Error)
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(Timeout::Error)
+    end
+
+    it "does not hold back the next attempt when a refresh was interrupted" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request).and_raise(Timeout::Error)
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }.to raise_error(Timeout::Error)
+
+      stub_http(server_error)
+      calls = []
+      result = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600, on_stale: ->(*args) { calls << args })
+
+      expect(result).to equal(first)
+      expect(calls.size).to eq(1)
+    end
+
+    it "treats strict: nil and strict: false as the same cache entry" do
+      first = loader.fetch(url, cache_ttl: 300, strict: nil)
+
+      expect(loader.fetch(url, cache_ttl: 300, strict: false)).to equal(first)
+      expect(loader).to have_received(:perform_request).once
+    end
+
+    it "is not affected by the caller mutating its URL string afterwards" do
+      mutable = +"https://issuer.example/.well-known/jwks.json"
+      first = loader.fetch(mutable, cache_ttl: 300)
+      mutable.replace("https://other.example/jwks.json")
+
+      expect(loader.fetch(url, cache_ttl: 300)).to equal(first)
+      expect(loader.cached?("https://other.example/jwks.json")).to be(false)
+    end
+
+    it "rejects a nil cache_ttl with ArgumentError" do
+      expect { loader.fetch(url, cache_ttl: nil) }
+        .to raise_error(ArgumentError, /cache_ttl/)
+    end
+
+    it "reports a 304 to an unconditional request as a fetch error" do
+      loader.clear
+      stub_http(not_modified)
+
+      expect { loader.fetch("https://fresh.example/jwks.json") }
+        .to raise_error(JWT::PQ::JWKSFetchError, /Unexpected 304/)
     end
 
     it "lets the next caller refresh once an in-flight refresh has finished" do

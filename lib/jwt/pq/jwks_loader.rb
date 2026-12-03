@@ -99,7 +99,9 @@ module JWT
         #   which the last good set is returned if the refresh fails
         #   (network error, timeout, non-2xx response, redirect, oversized
         #   or malformed body, or a body rejected by `strict: true`).
-        #   Default: 0, which raises on a failed refresh.
+        #   Default: 0, which raises on a failed refresh. A 2xx response
+        #   with a valid JWKS always replaces the cached set, even if it
+        #   lists no ML-DSA keys.
         #
         #   For an expired set inside that window, one refresh is
         #   attempted per {STALE_RETRY_INTERVAL} seconds. Callers that
@@ -129,8 +131,9 @@ module JWT
         # @raise [JWKSFetchError] on network error, timeout, non-2xx
         #   response, oversized body, redirect, or non-HTTPS URL.
         # @raise [KeyError] if the fetched body is not a valid JWKS.
-        # @raise [ArgumentError] if `stale_if_error` is not a non-negative
-        #   finite number, or `on_stale` does not respond to `call`.
+        # @raise [ArgumentError] if `cache_ttl` or `stale_if_error` is not
+        #   a non-negative finite number, or `on_stale` does not respond
+        #   to `call`.
         def fetch(url, # rubocop:disable Metrics/ParameterLists
                   cache_ttl: DEFAULT_CACHE_TTL,
                   timeout: DEFAULT_TIMEOUT,
@@ -142,15 +145,26 @@ module JWT
                   on_stale: nil)
           stale_until = stale_deadline(cache_ttl, stale_if_error, on_stale)
           uri = validate_uri!(url, allow_http: allow_http)
-          key = [url, strict]
+          # The URL is copied and frozen so that a caller mutating its
+          # string later cannot corrupt the cache key.
+          key = [-url.to_s, strict ? true : false]
 
           entry, state = lookup(key, cache_ttl, stale_until)
           return entry.jwks unless state == :refresh
 
+          settled = false
           begin
-            refresh(key, uri, entry, timeout, open_timeout, max_body_bytes)
+            jwks = refresh(key, uri, entry, timeout, open_timeout, max_body_bytes)
+            settled = true
+            jwks
           rescue JWKSFetchError, KeyError => e
+            settled = true
             stale_fallback(key, cache_ttl, stale_until, e, on_stale) or raise
+          ensure
+            # Interrupted by something else (a request-level timeout, a
+            # killed thread): nobody was told, so do not hold back the
+            # next attempt.
+            forget_attempt(entry) unless settled
           end
         end
 
@@ -208,6 +222,10 @@ module JWT
           end
         end
 
+        def forget_attempt(entry)
+          @mutex.synchronize { entry.attempted_at = nil } if entry
+        end
+
         def recently_attempted?(entry)
           entry.attempted_at && (now - entry.attempted_at) < STALE_RETRY_INTERVAL
         end
@@ -219,7 +237,9 @@ module JWT
         def refresh(key, uri, existing, timeout, open_timeout, max_body_bytes) # rubocop:disable Metrics/ParameterLists
           result = do_http_get(uri, existing&.etag, timeout, open_timeout, max_body_bytes)
 
-          if result[:not_modified] && existing
+          if result[:not_modified]
+            raise JWKSFetchError, "Unexpected 304 Not Modified for an unconditional request to #{uri}" unless existing
+
             revalidated(key, existing) || refresh(key, uri, nil, timeout, open_timeout, max_body_bytes)
           else
             jwks = JWKSet.import(result[:body], strict: key.last)
@@ -250,6 +270,7 @@ module JWT
         def stale_deadline(cache_ttl, stale_if_error, on_stale)
           raise ArgumentError, "on_stale must respond to #call" unless on_stale.nil? || on_stale.respond_to?(:call)
           raise ArgumentError, "stale_if_error must be a non-negative, finite number of seconds" unless seconds?(stale_if_error)
+          raise ArgumentError, "cache_ttl must be a non-negative, finite number of seconds" unless seconds?(cache_ttl)
 
           cache_ttl + stale_if_error if stale_if_error.positive?
         end
@@ -300,7 +321,7 @@ module JWT
             result = handle_response(response, max_body_bytes)
           end
           result
-        rescue Timeout::Error => e
+        rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout => e
           raise JWKSFetchError, "Timeout fetching JWKS from #{uri}: #{e.message}"
         rescue SocketError, SystemCallError, IOError, OpenSSL::OpenSSLError, Zlib::Error,
                Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
@@ -313,6 +334,9 @@ module JWT
           http.use_ssl = (uri.scheme == "https")
           http.read_timeout = timeout
           http.open_timeout = open_timeout
+          # Net::HTTP would otherwise repeat a timed-out GET once, doubling
+          # how long a caller can wait on a failing endpoint.
+          http.max_retries = 0
 
           req = Net::HTTP::Get.new(uri.request_uri)
           req["Accept"] = "application/jwk-set+json, application/json"

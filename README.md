@@ -241,7 +241,8 @@ from the stale set); an exception it raises is reported on `$stderr` and
 otherwise ignored. One refresh is attempted per 30 seconds: callers that
 arrive while it is in flight, or within 30 seconds of its failure, get
 the stale set without waiting. Past `cache_ttl + stale_if_error` the
-error is raised as before.
+error is raised as before. A successful response always replaces the
+cached set, even one that lists no ML-DSA keys.
 
 > [!NOTE]
 > This trades revocation speed for availability: a key the issuer has
