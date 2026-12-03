@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and both load errors now name where the library came from (`OQS_LIB`, the vendored build, or the system liboqs) instead of always suggesting a reinstall (#90)
+- An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#90)
 
 ## [0.6.2] - 2026-12-03
 
