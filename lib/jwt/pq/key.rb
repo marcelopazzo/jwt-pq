@@ -185,6 +185,10 @@ module JWT
       # PEM documents. For a PKCS#8 PEM that does not carry the public key,
       # use {.from_pem_pair} with a separate public PEM instead.
       #
+      # Private PEMs must have been written by jwt-pq ({#private_to_pem});
+      # RFC 9881-encoded private keys from other tools are not yet
+      # accepted. Public (SPKI) PEMs from any conforming tool work.
+      #
       # @param pem_string [String] a PEM-encoded key document.
       # @return [Key] a public-only or full keypair, depending on the PEM format.
       # @raise [KeyError] for unknown OIDs or PKCS#8 PEMs missing the public key.
@@ -243,6 +247,11 @@ module JWT
       #
       # The PEM carries both the private key and the public key (so the pair
       # can later be re-imported with {.from_pem} alone).
+      #
+      # The contents are not yet in the RFC 9881 encoding (the expanded key
+      # is written without the `CHOICE` wrapper), so this PEM can only be
+      # re-imported by jwt-pq — not by OpenSSL or other libraries. See
+      # SPEC.md, "Known divergences".
       #
       # Thread-safe: the read of `@private_key` and the DER build are
       # serialized against {#destroy!} on the per-instance mutex, so a

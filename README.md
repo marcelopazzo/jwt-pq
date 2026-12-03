@@ -92,12 +92,17 @@ The hybrid signature is a concatenation of `Ed25519 (64 bytes) || ML-DSA`, store
 ```ruby
 # Export
 pub_pem  = key.to_pem          # SPKI format
-priv_pem = key.private_to_pem  # PKCS#8 format
+priv_pem = key.private_to_pem  # PKCS#8 container, jwt-pq-specific contents (see below)
 
 # Import
 pub_key  = JWT::PQ::Key.from_pem(pub_pem)
 full_key = JWT::PQ::Key.from_pem_pair(public_pem: pub_pem, private_pem: priv_pem)
 ```
+
+Public PEMs are standard SPKI. Private PEMs, and the `priv` member of a
+private JWK, are not yet in the RFC 9881 / RFC 9964 encodings: use them
+only to move keys between jwt-pq processes, not with OpenSSL or other
+libraries. See [SPEC.md](SPEC.md#known-divergences-from-the-specs).
 
 ### JWK
 
@@ -110,6 +115,7 @@ jwk.export
 
 jwk.export(include_private: true)
 # => { kty: "AKP", alg: "ML-DSA-65", pub: "...", priv: "...", kid: "..." }
+# `priv` is jwt-pq-specific for now — see the note under "PEM serialization"
 
 # Import
 restored = JWT::PQ::JWK.import(jwk_hash)
@@ -225,7 +231,7 @@ The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific 
 ## Correctness
 
 - **NIST ACVP known-answer tests.** `spec/jwt/pq/kat_spec.rb` runs the full sigVer KAT subset shipped with liboqs against `JWT::PQ::Key#verify` for ML-DSA-44/65/87, covering both positive and negative cases. These vectors are executed in CI on every push. (sigGen KATs are not used because FIPS 204 specifies hedged signing with internal randomness, which makes signature output non-deterministic.)
-- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow signs with `jwt-pq` and verifies with [`dilithium-py`](https://pypi.org/project/dilithium-py/), and vice versa, for all three parameter sets. It runs on every push and weekly on `cron`.
+- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow signs with `jwt-pq` and verifies with [`dilithium-py`](https://pypi.org/project/dilithium-py/), and vice versa, for ML-DSA-65 raw message signatures, and checks that an exported JWK's `pub` decodes to a working public key. It runs on every push and weekly on `cron`.
 
 ## Performance
 

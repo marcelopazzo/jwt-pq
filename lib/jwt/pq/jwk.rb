@@ -51,6 +51,10 @@ module JWT
       # `include_private: true` to emit the `priv` field as well (and only
       # when the wrapped key actually has a private component).
       #
+      # The `priv` value is the expanded private key, not the 32-byte seed
+      # RFC 9964 specifies, so a private JWK exported here can only be
+      # re-imported by jwt-pq. See SPEC.md, "Known divergences".
+      #
       # @param include_private [Boolean] include the `priv` field. Default: false.
       # @return [Hash{Symbol=>String}] a JWK with `:kty`, `:alg`, `:pub`,
       #   `:kid`, and optionally `:priv`.

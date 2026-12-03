@@ -29,15 +29,20 @@ to change when that draft is published.
 
 ## What matches the specs
 
-Everything a verifier touches conforms to RFC 9964. Signing, verification,
-and public-JWK parsing are also checked against an independent
-implementation by the cross-language interop workflow:
+Everything a verifier touches is implemented to RFC 9964:
 
 - `alg` values `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`
 - Pure ML-DSA with an empty context string (no HashML-DSA)
 - Public JWKs: `kty: "AKP"`, `alg`, and `pub` as the raw FIPS 204 public key
 - JWK Thumbprints over `alg`, `kty`, `pub`
 - SPKI public-key PEMs (raw FIPS 204 public key in the BIT STRING)
+
+How this is checked: verification runs against the NIST ACVP known-answer
+vectors for all three parameter sets. The cross-language interop workflow
+checks ML-DSA-65 only, against `dilithium-py`: raw message signatures in
+both directions, and decoding the `pub` member of an exported JWK. JWS
+tokens, ML-DSA-44/87, thumbprints, and SPKI PEMs are not yet checked
+against a second implementation.
 
 ## Known divergences from the specs
 
@@ -59,8 +64,14 @@ verify with any conforming implementation and vice versa.
    seed, expanded key (a nested `OCTET STRING`), or both, and recommends
    the seed. `Key#private_to_pem` writes the expanded key bytes directly
    into the `privateKey` OCTET STRING, without the inner `CHOICE`
-   encoding, and `Key.from_pem` expects the same. These PEMs round-trip
-   within jwt-pq but should not be expected to load in other tooling.
+   encoding, and `Key.from_pem` / `Key.from_pem_pair` expect the same.
+   The embedded public key (`[1]`) is likewise written as the raw key
+   bytes rather than as BIT STRING content. These PEMs round-trip within
+   jwt-pq but should not be expected to load in other tooling. In the
+   other direction, an RFC 9881-conforming private PEM — seed form or
+   `CHOICE`-wrapped expanded key, as OpenSSL 3.5 writes — is rejected
+   with a `KeyError`: an invalid private key size from `from_pem_pair`,
+   or a missing public key from `from_pem`.
 
 Until these are resolved, use the JWK `priv` and private PEM forms only
 to move keys between jwt-pq processes. Closing both gaps needs
@@ -106,7 +117,9 @@ settles. Our policy for those changes:
    RFC reference here. The import side will continue accepting the
    previous form for at least one further minor to ease migration.
    (`draft-ietf-cose-dilithium` became RFC 9964 with no change to the
-   `alg`, `kty`, or `pub` values jwt-pq already emitted.)
+   `alg`, `kty`, or `pub` values jwt-pq already emitted. The exception
+   is private-key serialization, where jwt-pq has not yet moved to the
+   RFC encodings — see "Known divergences" above.)
 
 ## Reporting divergences
 
