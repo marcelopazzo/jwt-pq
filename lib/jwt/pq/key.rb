@@ -487,7 +487,9 @@ module JWT
         raise KeyMismatchError, "The public key does not match the expanded private key"
       rescue StandardError => e
         key&.destroy!
-        raise if e.is_a?(KeyError)
+        # A probe that liboqs refuses to sign means bad key material; any
+        # other error (a missing library, for one) is not about the key.
+        raise unless e.is_a?(SignatureError)
 
         raise KeyError, "Invalid #{alg} expanded private key: #{e.message}"
       end
