@@ -220,7 +220,7 @@ at 1 MB, 5 s timeouts. Network/HTTP failures raise
 
 The hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
 
-The `alg` header values follow a `ClassicAlg+PQAlg` convention. The IETF draft [`draft-ietf-cose-dilithium`](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/) is still evolving — these values may change in future versions to align with the final standard.
+The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: hybrid tokens verify only with this gem. The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental — it will change to follow that draft. If you need interoperability today, use plain `ML-DSA-*`.
 
 ## Correctness
 
@@ -246,13 +246,15 @@ ML-DSA operations are delegated to [liboqs](https://github.com/open-quantum-safe
 
 ## Specification tracking
 
-jwt-pq targets the current IETF specs for JOSE/COSE post-quantum signatures:
+jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum signatures:
 
-- [`draft-ietf-cose-dilithium`](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/) — ML-DSA in JOSE/COSE, including the `AKP` key type *(draft)*
+- [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) — ML-DSA in JOSE/COSE, including the `AKP` key type *(published May 2026)*
 - [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/) — Fully-Specified Algorithms for JOSE and COSE *(published October 2025)*
 - [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) — ML-DSA itself *(final)*
 
-See [SPEC.md](SPEC.md) for the full tracked-specs table, the current-draft revisions the shipped `alg`/`kty` values target, the hybrid-mode convention, known divergences, and the compatibility policy for draft transitions and the eventual RFC finalization.
+Signatures, public keys, public JWKs, and thumbprints conform to RFC 9964. Private-key serialization (JWK `priv` and PKCS#8 PEM) does not yet: jwt-pq stores the expanded private key where the RFCs specify the 32-byte seed, so private keys exported by jwt-pq should only be re-imported by jwt-pq.
+
+See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the hybrid-mode convention, and the compatibility policy.
 
 ## Thread safety
 

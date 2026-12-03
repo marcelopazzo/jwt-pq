@@ -8,20 +8,22 @@ module JWT
   module PQ
     # JWK (JSON Web Key) import/export for ML-DSA keys.
     #
-    # Follows the `draft-ietf-cose-dilithium` conventions for the `AKP`
+    # Follows RFC 9964 for the public members of the `AKP`
     # ("Algorithm Key Pair") key type:
     #
     # - `kty`: `"AKP"`
     # - `alg`: `"ML-DSA-44"`, `"ML-DSA-65"`, or `"ML-DSA-87"`
     # - `pub`: base64url-encoded public key (no padding)
-    # - `priv`: base64url-encoded private key (optional, no padding)
+    # - `priv`: base64url-encoded **expanded** private key (optional, no
+    #   padding). RFC 9964 specifies the 32-byte seed here; see SPEC.md,
+    #   "Known divergences". Only re-import these with jwt-pq.
     # - `kid`: RFC 7638 thumbprint over the required members
     #
     # @example Export and re-import
     #   jwk = JWT::PQ::JWK.new(key).export
     #   restored = JWT::PQ::JWK.import(jwk)
     #
-    # @see https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/ draft-ietf-cose-dilithium
+    # @see https://datatracker.ietf.org/doc/rfc9964/ RFC 9964 (ML-DSA for JOSE and COSE)
     # @see https://www.rfc-editor.org/rfc/rfc7638 RFC 7638 (JWK Thumbprint)
     class JWK
       # Algorithm names accepted in the `alg` field.
