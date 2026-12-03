@@ -410,7 +410,9 @@ module JWT
       # then wiping one String moves it to a new buffer instead of zeroing
       # the shared one.
       private_class_method def self.unshared_copy(bytes)
-        String.new(capacity: bytes.bytesize, encoding: Encoding::BINARY) << bytes.b
+        # Append the source itself: `bytes.b` would make a copy-on-write
+        # alias of it, and the source would then move when wiped.
+        (String.new(capacity: bytes.bytesize) << bytes).force_encoding(Encoding::BINARY)
       end
 
       # @api private

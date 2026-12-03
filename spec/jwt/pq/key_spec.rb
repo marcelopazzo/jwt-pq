@@ -253,6 +253,16 @@ RSpec.describe JWT::PQ::Key do
       expect(copy.encoding).to eq(Encoding::BINARY)
       expect(source).not_to eq(copy)
     end
+
+    it "leaves the source unshared, so wiping the source does not move it either" do
+      source = Random.bytes(4096).force_encoding(Encoding::UTF_8)
+      described_class.send(:unshared_copy, source)
+      address = [source].pack("p").unpack1("J")
+
+      source.bytesize.times { |i| source.setbyte(i, 0) }
+
+      expect([source].pack("p").unpack1("J")).to eq(address)
+    end
   end
 
   describe "#seed copies" do
