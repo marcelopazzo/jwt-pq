@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The cross-interop workflow now exchanges whole JWTs with the Node.js `jose` library in both directions for ML-DSA-44, ML-DSA-65 and ML-DSA-87, including public JWKs, thumbprints and negative cases; the existing `dilithium-py` jobs cover all three parameter sets instead of ML-DSA-65 only (#98)
 - `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and `resolv` DNS failures. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `IOError`, `Net::*`, `Zlib::*` or `Resolv::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
 - README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#88)
 

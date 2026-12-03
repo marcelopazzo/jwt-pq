@@ -101,3 +101,65 @@ jobs:
 
       - name: Python parses JWK + verifies
         run: python spec/interop/python_jwk_verify.py interop_out
+
+  ruby-jwt-node-verify:
+    name: Ruby issues JWT → Node jose verifies
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Compile vendored liboqs
+        run: bundle exec rake compile
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Install jose
+        run: npm ci --ignore-scripts
+        working-directory: spec/interop
+
+      - name: Ruby issues tokens
+        run: bundle exec ruby spec/interop/ruby_jwt_issue.rb interop_out
+
+      - name: Node verifies tokens
+        run: node spec/interop/node_jwt_verify.mjs interop_out
+
+  node-jwt-ruby-verify:
+    name: Node jose issues JWT → Ruby verifies
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Compile vendored liboqs
+        run: bundle exec rake compile
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Install jose
+        run: npm ci --ignore-scripts
+        working-directory: spec/interop
+
+      - name: Node issues tokens
+        run: node spec/interop/node_jwt_issue.mjs interop_out
+
+      - name: Ruby verifies tokens
+        run: bundle exec ruby spec/interop/ruby_jwt_verify.rb interop_out

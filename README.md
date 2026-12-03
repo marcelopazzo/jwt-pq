@@ -338,7 +338,7 @@ The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific 
 ## Correctness
 
 - **NIST ACVP known-answer tests.** `spec/jwt/pq/kat_spec.rb` runs the full sigVer KAT subset shipped with liboqs against `JWT::PQ::Key#verify` for ML-DSA-44/65/87, covering both positive and negative cases. These vectors are executed in CI on every push. (sigGen KATs are not used because FIPS 204 specifies hedged signing with internal randomness, which makes signature output non-deterministic.)
-- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow signs with `jwt-pq` and verifies with [`dilithium-py`](https://pypi.org/project/dilithium-py/), and vice versa, for ML-DSA-65 raw message signatures, and checks that an exported JWK's `pub` decodes to a working public key. It runs on every push and weekly on `cron`.
+- **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow runs on every push to `main`, on every pull request and weekly on `cron`, for ML-DSA-44, ML-DSA-65 and ML-DSA-87. Against the Node.js [`jose`](https://github.com/panva/jose) library it exchanges whole tokens in both directions: a token issued by `JWT.encode` is verified by `jose`, and a token issued by `jose` is verified by `JWT.decode`, each from the other side's public JWK. Both sides must also compute the same RFC 7638 thumbprint, reject a token with a tampered payload, and reject a key of another parameter set. Against [`dilithium-py`](https://pypi.org/project/dilithium-py/) it exchanges raw message signatures in both directions, and checks that an exported JWK's `pub` decodes to a working public key.
 
 ## Performance
 
