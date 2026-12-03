@@ -83,10 +83,17 @@ module JWT
 
       # Look up a key by its RFC 7638 thumbprint (the `kid` from {JWK#export}).
       #
-      # @param kid [String] the thumbprint to match.
+      # The RFC 9278 URI form of the thumbprint
+      # ({JWT::PQ::Key#jwk_thumbprint_uri}) is accepted as well, so a
+      # token whose `kid` is the URI resolves to the same key.
+      #
+      # @param kid [String] the thumbprint, or its RFC 9278 URI, to match.
       # @return [JWT::PQ::Key, nil] the matching key, or nil if not in the set.
       def find(kid)
-        @kid_index[kid]
+        key = @kid_index[kid]
+        return key if key || !kid.is_a?(String)
+
+        @kid_index[kid.delete_prefix(JWK::THUMBPRINT_URI_PREFIX)] if kid.start_with?(JWK::THUMBPRINT_URI_PREFIX)
       end
       alias [] find
 

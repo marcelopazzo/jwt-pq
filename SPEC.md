@@ -14,6 +14,7 @@ Last reviewed: **2026-12-03**.
 | [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/)                                   | Fully-Specified Algorithms for JOSE and COSE — underlies the `AKP` key type concept            | Final (October 2025)        |
 | [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) / [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517) / [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518) / [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) | JWS wire format, JWK structure, `alg` registration, JWK thumbprints                            | Final                       |
 | [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/)                                   | ML-DSA for JOSE and COSE — the `AKP` (`"Algorithm Key Pair"`) JWK key type, the JWS `alg` names (`ML-DSA-44/65/87`), and the JWK Thumbprint members | Final (May 2026); was `draft-ietf-cose-dilithium` |
+| [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)                                      | JWK Thumbprint URI — the `urn:ietf:params:oauth:jwk-thumbprint:sha-256:` form returned by `Key#jwk_thumbprint_uri` | Final (August 2022)         |
 | [RFC 9881](https://datatracker.ietf.org/doc/rfc9881/)                                   | ML-DSA algorithm identifiers for X.509 — the OIDs and the SPKI / PKCS#8 encodings behind `to_pem` / `from_pem` | Final (October 2025)        |
 
 The hybrid mode (`EdDSA+ML-DSA-*`) is jwt-pq's own convention —
@@ -43,8 +44,10 @@ covers all three as well. It exchanges whole JWS tokens with the Node.js
 `jose` library in both directions, each side verifying with the other's
 public JWK and computing the same thumbprint, and it exchanges raw
 message signatures with `dilithium-py` in both directions, including
-decoding the `pub` member of an exported JWK. SPKI PEMs are not yet
-checked against a second implementation.
+decoding the `pub` member of an exported JWK. Thumbprints are also
+checked against the `kid` values RFC 9964 publishes for its Appendix A.1
+example keys. SPKI PEMs are not yet checked against a second
+implementation.
 
 ## Known divergences from the specs
 

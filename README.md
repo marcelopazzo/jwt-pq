@@ -13,7 +13,7 @@ Post-quantum JWT signatures for Ruby. Adds **ML-DSA** (FIPS 204) support to the 
 - Hybrid EdDSA + ML-DSA dual signatures
 - Drop-in integration with `JWT.encode` / `JWT.decode`
 - PEM serialization (SPKI / PKCS#8) via [pqc_asn1](https://github.com/msuliq/pqc_asn1)
-- JWK export/import with RFC 7638 thumbprints
+- JWK export/import with RFC 7638 thumbprints and RFC 9278 thumbprint URIs
 
 ## Migrating from RS256, ES256 or EdDSA
 
@@ -126,7 +126,20 @@ jwk.export(include_private: true)
 
 # Import
 restored = JWT::PQ::JWK.import(jwk_hash)
+
+# RFC 7638 thumbprint (the `kid` above) and its RFC 9278 URI form
+key.jwk_thumbprint
+# => "Suiu29qbfuaBaR4Ats-c6XQBePB_OpAxAwcTR_0KXVM"
+key.jwk_thumbprint_uri
+# => "urn:ietf:params:oauth:jwk-thumbprint:sha-256:Suiu29qbfuaBaR4Ats-c6XQBePB_OpAxAwcTR_0KXVM"
 ```
+
+The URI form identifies the key where a URI is expected, such as the
+`sub` or `iss` of a self-issued token. The exported `kid` stays the bare
+thumbprint; to use the URI as a `kid`, pass it yourself:
+`JWT.encode(payload, key, key.algorithm, { kid: key.jwk_thumbprint_uri })`.
+`JWKSet#[]` accepts either form, so `jwks[header["kid"]]` finds the key
+both ways.
 
 ### JWK Set (JWKS)
 
@@ -339,6 +352,7 @@ The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific 
 
 - **NIST ACVP known-answer tests.** `spec/jwt/pq/kat_spec.rb` runs the full sigVer KAT subset shipped with liboqs against `JWT::PQ::Key#verify` for ML-DSA-44/65/87, covering both positive and negative cases. These vectors are executed in CI on every push. (sigGen KATs are not used because FIPS 204 specifies hedged signing with internal randomness, which makes signature output non-deterministic.)
 - **Cross-language interop.** The [`Cross-interop`](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml) workflow runs on every push to `main`, on every pull request and weekly on `cron`, for ML-DSA-44, ML-DSA-65 and ML-DSA-87. Against the Node.js [`jose`](https://github.com/panva/jose) library it exchanges whole tokens in both directions: a token issued by `JWT.encode` is verified by `jose`, and a token issued by `jose` is verified by `JWT.decode`, each from the other side's public JWK. Both sides must also compute the same RFC 7638 thumbprint, reject a token with a tampered payload, and reject a key of another parameter set. Against [`dilithium-py`](https://pypi.org/project/dilithium-py/) it exchanges raw message signatures in both directions, and checks that an exported JWK's `pub` decodes to a working public key.
+- **RFC 9964 example keys.** `spec/jwt/pq/jwk_spec.rb` imports the three example public keys of RFC 9964 Appendix A.1 and checks that the computed RFC 7638 thumbprint equals the `kid` the RFC publishes for each.
 
 ## Performance
 
@@ -371,7 +385,7 @@ See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, 
 
 ## Thread safety
 
-`JWT::PQ::Key` and `JWT::PQ::HybridKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (hybrid sign also covers the Ed25519 + ML-DSA compound atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`) do not take the mutex.
+`JWT::PQ::Key` and `JWT::PQ::HybridKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (hybrid sign also covers the Ed25519 + ML-DSA compound atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`, `#jwk_thumbprint_uri`) do not take the mutex.
 
 The mutex cost is negligible against ML-DSA signing latency (~130–200 µs): single-threaded ML-DSA-65 throughput stays within run-to-run noise of the pre-mutex baseline (~7300 sigs/s on an i9-9880H). Under MRI the GVL already serializes signing within a single process; the mutex exists to guarantee atomicity against `destroy!`, not to extract parallelism.
 
