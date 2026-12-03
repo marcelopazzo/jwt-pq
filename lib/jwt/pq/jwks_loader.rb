@@ -12,7 +12,7 @@ module JWT
       #
       # Fetches a remote JWKS document (e.g. `/.well-known/jwks.json`),
       # parses it via {JWT::PQ::JWKSet.import}, and caches the result
-      # per-URL. Subsequent calls inside the TTL window return the cached
+      # per URL and `strict` value. Subsequent calls inside the TTL window return the cached
       # set without touching the network. Once the TTL expires, an
       # `If-None-Match` conditional GET is issued using the stored
       # `ETag`; a `304 Not Modified` response refreshes the cache
@@ -116,7 +116,9 @@ module JWT
         #   **Security trade-off.** A key the issuer has removed from its
         #   JWKS stays trusted for up to `cache_ttl + stale_if_error`
         #   seconds if the endpoint is failing. Keep the window as short
-        #   as your availability needs allow.
+        #   as your availability needs allow. Ages are measured on the
+        #   monotonic clock, which on some systems does not advance while
+        #   the host is suspended, so suspended time may not count.
         # @param on_stale [#call, nil] called as `on_stale.call(error, age)`
         #   each time a refresh fails and the stale set is returned
         #   instead; `age` is the seconds since the set was last fetched
@@ -131,9 +133,9 @@ module JWT
         # @raise [JWKSFetchError] on network error, timeout, non-2xx
         #   response, oversized body, redirect, or non-HTTPS URL.
         # @raise [KeyError] if the fetched body is not a valid JWKS.
-        # @raise [ArgumentError] if `cache_ttl` or `stale_if_error` is not
-        #   a non-negative finite number, or `on_stale` does not respond
-        #   to `call`.
+        # @raise [ArgumentError] if `cache_ttl` is not a number,
+        #   `stale_if_error` is not a non-negative finite number, or
+        #   `on_stale` does not respond to `call`.
         def fetch(url, # rubocop:disable Metrics/ParameterLists
                   cache_ttl: DEFAULT_CACHE_TTL,
                   timeout: DEFAULT_TIMEOUT,
@@ -149,7 +151,7 @@ module JWT
           # string later cannot corrupt the cache key.
           key = [-url.to_s, strict ? true : false]
 
-          entry, state = lookup(key, cache_ttl, stale_until)
+          entry, state, mark = lookup(key, cache_ttl, stale_until)
           return entry.jwks unless state == :refresh
 
           settled = false
@@ -162,9 +164,9 @@ module JWT
             stale_fallback(key, cache_ttl, stale_until, e, on_stale) or raise
           ensure
             # Interrupted by something else (a request-level timeout, a
-            # killed thread): nobody was told, so do not hold back the
-            # next attempt.
-            forget_attempt(entry) unless settled
+            # killed thread): nobody was told, so do not let this call's
+            # attempt mark hold back the next one.
+            forget_attempt(entry, mark) unless settled
           end
         end
 
@@ -184,6 +186,7 @@ module JWT
         def validate_uri!(url, allow_http:)
           uri = URI.parse(url)
           raise JWKSFetchError, "Invalid URL: #{url.inspect} (expected http/https)" unless uri.is_a?(URI::HTTP)
+          raise JWKSFetchError, "Invalid URL: #{url.inspect} (no host)" if uri.host.nil? || uri.host.empty?
 
           if uri.scheme == "http" && !allow_http
             raise JWKSFetchError,
@@ -208,7 +211,8 @@ module JWT
         #   succeeds or the interval is over. The mark is a timestamp
         #   that simply ages out: nothing has to release it, so a thread
         #   that dies or a process forked mid-request cannot leave the
-        #   entry stuck.
+        #   entry stuck. The mark this call wrote, if any, is returned
+        #   as a third element.
         def lookup(key, cache_ttl, stale_until)
           @mutex.synchronize do
             entry = @cache[key]
@@ -218,12 +222,17 @@ module JWT
             next [entry, :stale] if recently_attempted?(entry)
 
             entry.attempted_at = now
-            [entry, :refresh]
+            [entry, :refresh, entry.attempted_at]
           end
         end
 
-        def forget_attempt(entry)
-          @mutex.synchronize { entry.attempted_at = nil } if entry
+        # Clear the attempt mark, but only the one this call wrote: a
+        # call that made no mark, or whose mark was replaced by a later
+        # failure, leaves the retry pause alone.
+        def forget_attempt(entry, mark)
+          return unless mark
+
+          @mutex.synchronize { entry.attempted_at = nil if entry.attempted_at == mark }
         end
 
         def recently_attempted?(entry)
@@ -270,7 +279,7 @@ module JWT
         def stale_deadline(cache_ttl, stale_if_error, on_stale)
           raise ArgumentError, "on_stale must respond to #call" unless on_stale.nil? || on_stale.respond_to?(:call)
           raise ArgumentError, "stale_if_error must be a non-negative, finite number of seconds" unless seconds?(stale_if_error)
-          raise ArgumentError, "cache_ttl must be a non-negative, finite number of seconds" unless seconds?(cache_ttl)
+          raise ArgumentError, "cache_ttl must be a number of seconds" unless cache_ttl.is_a?(Numeric) && cache_ttl.real?
 
           cache_ttl + stale_if_error if stale_if_error.positive?
         end

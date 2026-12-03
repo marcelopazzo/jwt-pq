@@ -120,6 +120,11 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
         .not_to raise_error
     end
 
+    it "rejects a URL with no host" do
+      expect { loader.fetch("https:/issuer.example/jwks.json") }
+        .to raise_error(JWT::PQ::JWKSFetchError, /no host/)
+    end
+
     it "rejects a syntactically invalid URL" do
       expect { loader.fetch("not a url") }
         .to raise_error(JWT::PQ::JWKSFetchError, /Invalid URL/)
@@ -600,6 +605,31 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
     it "rejects a nil cache_ttl with ArgumentError" do
       expect { loader.fetch(url, cache_ttl: nil) }
         .to raise_error(ArgumentError, /cache_ttl/)
+    end
+
+    it "still accepts an infinite cache_ttl and a negative one" do
+      first = loader.fetch(url, cache_ttl: Float::INFINITY)
+      advance(1_000_000)
+
+      expect(loader.fetch(url, cache_ttl: Float::INFINITY)).to equal(first)
+      expect(loader.fetch(url, cache_ttl: -1)).to be_a(JWT::PQ::JWKSet)
+      # Prime, then the forced refresh; the infinite TTL made no request.
+      expect(loader).to have_received(:perform_request).twice
+    end
+
+    it "keeps the retry pause when an interrupted caller had not opted in" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      # A caller without a stale window is cut off by its own deadline.
+      allow(loader).to receive(:perform_request).and_raise(Timeout::Error)
+      expect { loader.fetch(url, cache_ttl: 300) }.to raise_error(Timeout::Error)
+
+      # The pause from the earlier failure still holds: no third request.
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
+      expect(loader).to have_received(:perform_request).exactly(3).times
     end
 
     it "reports a 304 to an unconditional request as a fetch error" do
