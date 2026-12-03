@@ -74,13 +74,23 @@ verify with any conforming implementation and vice versa.
    or a missing public key from `from_pem`.
 
 Until these are resolved, use the JWK `priv` and private PEM forms only
-to move keys between jwt-pq processes. Closing both gaps needs
-seed-based key generation in the ML-DSA backend and is planned for a
-future minor release (the alternative backend in
-[#14](https://github.com/marcelopazzo/jwt-pq/issues/14) is one route to
-it). The change will follow the compatibility policy below: the import
-side will keep accepting the current form for at least one minor
-version.
+to move keys between jwt-pq processes. The two gaps have different
+fixes:
+
+- **PKCS#8, expanded-key form.** RFC 9881 permits the expanded key, so
+  writing and reading it with the correct inner DER encoding is a change
+  to the serialization layer only. It does not depend on the ML-DSA
+  backend.
+- **Seed forms.** Emitting a seed as JWK `priv`, and importing a seed
+  from a JWK or a seed-form PEM, requires deriving the key pair from the
+  seed. That needs seed-based key generation in the ML-DSA backend (the
+  alternative backend in
+  [#14](https://github.com/marcelopazzo/jwt-pq/issues/14) is one route
+  to it).
+
+Both are planned for future minor releases and will follow the
+compatibility policy below: the import side will keep accepting the
+current form for at least one minor version.
 
 Any further divergence will be listed here with a link to the commit
 that introduced it.
