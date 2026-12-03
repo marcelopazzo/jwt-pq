@@ -68,7 +68,7 @@ module JWT
       #
       # @return [String, nil] 32 bytes, binary encoding.
       def seed
-        @op_mutex.synchronize { @seed&.dup }
+        @op_mutex.synchronize { @seed && self.class.send(:unshared_copy, @seed) }
       end
 
       # Low-level constructor. Prefer {.generate}, {.from_pem}, {.from_pem_pair},
@@ -150,7 +150,7 @@ module JWT
         alg_name = resolve_algorithm(algorithm)
         pk, sk = MlDsa.new(alg_name).keypair_from_seed(seed)
         key = new(algorithm: alg_name, public_key: pk, private_key: sk)
-        key.send(:attach_seed, seed.b)
+        key.send(:attach_seed, unshared_copy(seed))
         key
       end
 
@@ -407,6 +407,14 @@ module JWT
       #
       # Like {.finalizer_for}, for the seed String: zeroes it before the
       # String's memory is released if {#destroy!} was never called.
+      # A binary copy of `bytes` in its own newly allocated buffer. `dup`
+      # and `String#b` may share the source's buffer (copy on write), and
+      # then wiping one String moves it to a new buffer instead of zeroing
+      # the shared one.
+      private_class_method def self.unshared_copy(bytes)
+        String.new(capacity: bytes.bytesize, encoding: Encoding::BINARY) << bytes.b
+      end
+
       private_class_method def self.seed_finalizer_for(seed)
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
       end

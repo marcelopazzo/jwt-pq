@@ -241,6 +241,20 @@ RSpec.describe JWT::PQ::Key do
     end
   end
 
+  describe ".unshared_copy" do
+    it "copies into a buffer of its own, which wiping does not move" do
+      source = Random.bytes(4096) # large enough to be heap-allocated and shareable
+      copy = described_class.send(:unshared_copy, source)
+      address = [copy].pack("p").unpack1("J")
+
+      copy.bytesize.times { |i| copy.setbyte(i, 0) }
+
+      expect([copy].pack("p").unpack1("J")).to eq(address)
+      expect(copy.encoding).to eq(Encoding::BINARY)
+      expect(source).not_to eq(copy)
+    end
+  end
+
   describe "#seed copies" do
     it "returns a new copy on each call, which destroy! leaves alone", :seed_keygen do
       key = described_class.generate(:ml_dsa_44)
