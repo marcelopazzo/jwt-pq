@@ -199,7 +199,8 @@ key = jwks[header["kid"]] or raise "unknown kid"
 payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
 ```
 
-The cache is process-global and keyed by URL, so repeated calls inside
+The cache is process-global and keyed by URL (and by `strict`, so a
+strict and a lenient caller each keep their own entry). Repeated calls inside
 the TTL window (default: 300 s) return the cached set without touching
 the network. Once the TTL expires, the next call issues a conditional
 GET with `If-None-Match`; a `304 Not Modified` refreshes the cache
@@ -238,9 +239,10 @@ network error, a timeout, a non-2xx response, or a body that is not a
 valid JWKS (including one rejected by `strict: true`). `on_stale` is
 called once per failed refresh attempt (not once per request answered
 from the stale set); an exception it raises is reported on `$stderr` and
-otherwise ignored. One refresh is attempted per 30 seconds: callers that
-arrive while it is in flight, or within 30 seconds of its failure, get
-the stale set without waiting. Past `cache_ttl + stale_if_error` the
+otherwise ignored. The stale set is only served once a refresh has
+failed. From then on one refresh is attempted per 30 seconds, and
+callers that arrive between attempts or while one is in flight get the
+stale set without waiting; the first success ends that. Past `cache_ttl + stale_if_error` the
 error is raised as before. A successful response always replaces the
 cached set, even one that lists no ML-DSA keys.
 

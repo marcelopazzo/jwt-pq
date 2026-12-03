@@ -46,14 +46,25 @@ module JWT
         DEFAULT_OPEN_TIMEOUT = 5
         DEFAULT_MAX_BODY_BYTES = 1_048_576
 
-        # Minimum seconds between refresh attempts for an expired set
-        # that is being served under `stale_if_error:`. Keeps an outage
-        # from costing every request a full timeout.
+        # Minimum seconds between refresh attempts once a refresh has
+        # failed and the expired set is being served under
+        # `stale_if_error:`. Keeps an outage from costing every request a
+        # full timeout.
         STALE_RETRY_INTERVAL = 30
 
-        # `attempted_at` is when a caller last started refreshing an
-        # expired entry it was willing to use stale; it is cleared when a
-        # refresh succeeds.
+        # `attempted_at` is nil while the endpoint is healthy. It is set
+        # when a refresh fails and the stale set is served, moved forward
+        # by each later attempt, and cleared when a refresh succeeds.
+        # Connection-level failures. Deliberately not all of
+        # SystemCallError: running out of file descriptors or memory is a
+        # local problem and should surface as itself.
+        CONNECTION_ERRORS = [
+          Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ECONNABORTED, Errno::EPIPE,
+          Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::EHOSTDOWN,
+          Errno::ENETUNREACH, Errno::ENETDOWN
+        ].freeze
+        private_constant :CONNECTION_ERRORS
+
         CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at)
         private_constant :CacheEntry
 
@@ -103,15 +114,16 @@ module JWT
         #   with a valid JWKS always replaces the cached set, even if it
         #   lists no ML-DSA keys.
         #
-        #   For an expired set inside that window, one refresh is
-        #   attempted per {STALE_RETRY_INTERVAL} seconds. Callers that
-        #   pass a stale window and arrive within that interval of an
-        #   attempt that has not succeeded (still in flight, or failed)
-        #   get the expired set without a request of their own. This
-        #   state is kept per URL and `strict` value, so calls that
-        #   differ only in `timeout:` or `max_body_bytes:` share it. A
-        #   request that is still open after the interval does not hold
-        #   back the next attempt, so keep the timeouts below it.
+        #   The stale set is only ever served after a refresh has failed.
+        #   From then on one refresh is attempted per
+        #   {STALE_RETRY_INTERVAL} seconds, and callers that pass a stale
+        #   window and arrive between attempts, or while one is in
+        #   flight, get the stale set without a request of their own.
+        #   The first success ends that. This state is kept per URL and
+        #   `strict` value, so calls that differ only in `timeout:` or
+        #   `max_body_bytes:` share it. A request that is still open
+        #   after the interval does not hold back the next attempt, so
+        #   keep the timeouts below it.
         #
         #   **Security trade-off.** A key the issuer has removed from its
         #   JWKS stays trusted for up to `cache_ttl + stale_if_error`
@@ -159,7 +171,7 @@ module JWT
             jwks = refresh(key, uri, entry, timeout, open_timeout, max_body_bytes)
             settled = true
             jwks
-          rescue JWKSFetchError, KeyError => e
+          rescue JWT::PQ::Error => e
             settled = true
             stale_fallback(key, cache_ttl, stale_until, e, on_stale) or raise
           ensure
@@ -203,22 +215,23 @@ module JWT
         # cached entry, if any, and one of:
         #
         # - `:fresh`: inside `cache_ttl`; use it.
-        # - `:stale`: expired, the caller accepts a stale set, and a
-        #   refresh was attempted less than STALE_RETRY_INTERVAL seconds
-        #   ago without success so far; use it.
-        # - `:refresh`: fetch. If the caller accepts a stale set, this
-        #   records the attempt, so other callers get `:stale` until it
-        #   succeeds or the interval is over. The mark is a timestamp
+        # - `:stale`: expired, the caller accepts a stale set, an earlier
+        #   refresh failed, and the last attempt started less than
+        #   STALE_RETRY_INTERVAL seconds ago; use it.
+        # - `:refresh`: fetch. While the endpoint is healthy every caller
+        #   gets this, exactly as without `stale_if_error:`. After a
+        #   failure, the caller whose turn it is to retry moves the
+        #   attempt mark forward, so the others get `:stale` meanwhile;
+        #   that mark is returned as a third element. It is a timestamp
         #   that simply ages out: nothing has to release it, so a thread
         #   that dies or a process forked mid-request cannot leave the
-        #   entry stuck. The mark this call wrote, if any, is returned
-        #   as a third element.
+        #   entry stuck.
         def lookup(key, cache_ttl, stale_until)
           @mutex.synchronize do
             entry = @cache[key]
             next [nil, :refresh] unless entry
             next [entry, :fresh] if (now - entry.fetched_at) < cache_ttl
-            next [entry, :refresh] unless within_stale_window?(entry, stale_until)
+            next [entry, :refresh] unless entry.attempted_at && within_stale_window?(entry, stale_until)
             next [entry, :stale] if recently_attempted?(entry)
 
             entry.attempted_at = now
@@ -247,7 +260,8 @@ module JWT
           result = do_http_get(uri, existing&.etag, timeout, open_timeout, max_body_bytes)
 
           if result[:not_modified]
-            raise JWKSFetchError, "Unexpected 304 Not Modified for an unconditional request to #{uri}" unless existing
+            # Only a request that sent If-None-Match may be answered with 304.
+            raise JWKSFetchError, "Unexpected 304 Not Modified for an unconditional request to #{uri}" unless existing&.etag
 
             revalidated(key, existing) || refresh(key, uri, nil, timeout, open_timeout, max_body_bytes)
           else
@@ -332,7 +346,7 @@ module JWT
           result
         rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout => e
           raise JWKSFetchError, "Timeout fetching JWKS from #{uri}: #{e.message}"
-        rescue SocketError, SystemCallError, IOError, OpenSSL::OpenSSLError, Zlib::Error,
+        rescue SocketError, EOFError, OpenSSL::OpenSSLError, Zlib::Error, *CONNECTION_ERRORS,
                Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
           raise JWKSFetchError, "Network error fetching JWKS from #{uri}: #{e.message}"
         end

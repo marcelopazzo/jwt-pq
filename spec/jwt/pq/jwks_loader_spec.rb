@@ -505,15 +505,18 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
     it "retries after the interval when an earlier attempt never finished" do
       first = prime_cache(stale_if_error: 3600)
       advance(301)
-      # An attempt whose thread no longer exists, as in a worker forked mid-request.
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      advance(described_class::STALE_RETRY_INTERVAL)
+      # A retry whose thread no longer exists, as in a worker forked mid-request.
       loader.send(:lookup, [url, false], 300, 3900)
 
       expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
       advance(described_class::STALE_RETRY_INTERVAL)
       loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
 
-      # Prime, then one refresh once the interval was over.
-      expect(loader).to have_received(:perform_request).twice
+      # Prime, the first failure, and one retry once the interval was over.
+      expect(loader).to have_received(:perform_request).exactly(3).times
     end
 
     it "gives a strict caller its own previous set, not one another caller imported leniently" do
@@ -650,21 +653,70 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       expect(loader).to have_received(:perform_request).exactly(3).times
     end
 
-    it "lets only one caller probe the endpoint while a refresh is in flight" do
+    it "lets only one caller retry while a retry is in flight during an outage" do
       first = prime_cache(stale_if_error: 3600)
       advance(301)
-      during_probe = nil
+      stub_http(server_error)
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+      advance(described_class::STALE_RETRY_INTERVAL)
+      during_retry = nil
       allow(loader).to receive(:perform_request) do
-        # A second caller arrives while the first request is still open.
-        during_probe = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+        # A second caller arrives while the retry is still open.
+        during_retry = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
         raise Net::ReadTimeout
       end
 
       loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
 
-      expect(during_probe).to equal(first)
-      # One request primed the cache; the nested caller made none.
-      expect(loader).to have_received(:perform_request).twice
+      expect(during_retry).to equal(first)
+      # Prime, the first failure, and one retry; the nested caller made no request.
+      expect(loader).to have_received(:perform_request).exactly(3).times
+    end
+
+    it "does not serve the expired set while a refresh is in flight on a healthy endpoint" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      rotated = JWT::PQ::Key.generate(:ml_dsa_44)
+      rotated_json = JWT::PQ::JWKSet.new([rotated]).to_json
+      concurrent = nil
+      allow(loader).to receive(:perform_request) do |*_args, &block|
+        # A second caller arrives while this request is open, and refreshes too.
+        allow(loader).to receive(:perform_request).and_yield(ok(body: rotated_json))
+        concurrent = loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+        block.call(ok(body: rotated_json))
+      end
+
+      loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)
+
+      expect(concurrent).not_to equal(first)
+      expect(concurrent[rotated.jwk_thumbprint]).not_to be_nil
+    end
+
+    it "does not accept a 304 for an entry that was cached without an ETag" do
+      stub_http(ok(body: jwks_json))
+      loader.fetch("https://noetag.example/jwks.json", cache_ttl: 300)
+      advance(301)
+      stub_http(not_modified)
+
+      expect { loader.fetch("https://noetag.example/jwks.json", cache_ttl: 300) }
+        .to raise_error(JWT::PQ::JWKSFetchError, /Unexpected 304/)
+    end
+
+    it "lets a local resource error surface as itself" do
+      prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(loader).to receive(:perform_request).and_raise(Errno::EMFILE)
+
+      expect { loader.fetch(url, cache_ttl: 300, stale_if_error: 3600) }
+        .to raise_error(Errno::EMFILE)
+    end
+
+    it "falls back for any jwt-pq error raised while importing the refreshed set" do
+      first = prime_cache(stale_if_error: 3600)
+      advance(301)
+      allow(JWT::PQ::JWKSet).to receive(:import).and_raise(JWT::PQ::LiboqsError, "boom")
+
+      expect(loader.fetch(url, cache_ttl: 300, stale_if_error: 3600)).to equal(first)
     end
 
     it "returns the newer set if another caller refreshed while this refresh was failing" do

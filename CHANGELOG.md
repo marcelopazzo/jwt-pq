@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and one refresh is attempted per 30 seconds while it keeps failing. `on_stale:` is called with the error and the set's age on each failed attempt. Off by default, so existing callers see no change (#93)
+- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and from then on one refresh is attempted per 30 seconds until one succeeds. `on_stale:` is called with the error and the set's age on each failed attempt. Off by default, so existing callers see no change (#93)
 
 ### Changed
 
-- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and non-TLS OpenSSL errors. These previously escaped as raw `Errno::*`, `EOFError`, `Net::*`, `Zlib::*` or `OpenSSL::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
+- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and non-TLS OpenSSL errors. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `EOFError`, `Net::*`, `Zlib::*` or `OpenSSL::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
 - README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#88)
 
 ### Fixed
