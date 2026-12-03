@@ -156,7 +156,9 @@ RSpec.describe JWT::PQ::Algorithms::HybridEdDsa do
 
     it "returns false, not an error, from valid_signature? with an allow-list" do
       header, body, signature = JWT.encode(payload, key, "EdDSA+ML-DSA-65").split(".")
-      tampered = JWT::EncodedToken.new("#{header}.#{body}.#{signature.reverse}")
+      raw = Base64.urlsafe_decode64(signature)
+      raw.setbyte(0, raw.getbyte(0) ^ 0x01)
+      tampered = JWT::EncodedToken.new("#{header}.#{body}.#{b64(raw)}")
 
       expect(tampered.valid_signature?(algorithm: %w[EdDSA+ML-DSA-44 EdDSA+ML-DSA-65], key: key)).to be(false)
     end
