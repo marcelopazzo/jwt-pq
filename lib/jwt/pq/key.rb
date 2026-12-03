@@ -405,8 +405,6 @@ module JWT
 
       # @api private
       #
-      # Like {.finalizer_for}, for the seed String: zeroes it before the
-      # String's memory is released if {#destroy!} was never called.
       # A binary copy of `bytes` in its own newly allocated buffer. `dup`
       # and `String#b` may share the source's buffer (copy on write), and
       # then wiping one String moves it to a new buffer instead of zeroing
@@ -415,6 +413,10 @@ module JWT
         String.new(capacity: bytes.bytesize, encoding: Encoding::BINARY) << bytes.b
       end
 
+      # @api private
+      #
+      # Like {.finalizer_for}, for the seed String: zeroes it before the
+      # String's memory is released if {#destroy!} was never called.
       private_class_method def self.seed_finalizer_for(seed)
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
       end
