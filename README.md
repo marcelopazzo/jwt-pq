@@ -289,7 +289,7 @@ parameter set to pick for which requirement.
 
 The hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
 
-The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: hybrid tokens verify only with this gem. The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental. The existing `EdDSA+ML-DSA-*` format will not change; if the draft is published, its algorithms will be added under their own `alg` names and this mode will be deprecated. If you need interoperability today, use plain `ML-DSA-*`.
+The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: other JWT libraries do not implement it, so hybrid tokens verify only where the verifier supports this format (jwt-pq, or code written against [SPEC.md](SPEC.md)). The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental. The existing `EdDSA+ML-DSA-*` format will not change; if the draft is published, its algorithms will be added under their own `alg` names and this mode will be deprecated. If you need interoperability today, use plain `ML-DSA-*`.
 
 ### Do not reuse the component keys
 
@@ -299,6 +299,7 @@ The risk is in trusting a component key by itself. A verifier that accepts plain
 
 - Do not publish or trust the Ed25519 or ML-DSA key of a `HybridKey` as a standalone `EdDSA` or `ML-DSA-*` verification key, in a JWKS or anywhere else.
 - Generate separate keys if you also issue plain `EdDSA` or `ML-DSA-*` tokens.
+- Require a hybrid token for anything that should depend on both signatures. Separate keys stop component-key reuse, but if a plain token grants the same access, an attacker who breaks that one algorithm still gets in.
 - Pin the algorithm on verification: `algorithms: [key.hybrid_algorithm]`.
 
 A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute hybrid verification keys through your own configuration, not by putting `hybrid_key.ml_dsa_key` in a JWKS: there it exports as a plain `ML-DSA-*` key and consumers will trust it as one.

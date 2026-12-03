@@ -24,7 +24,8 @@ work on hybrids is
 (an active Internet-Draft, revision 07 at the time of this review), which
 defines different `alg` names (for example `ML-DSA-44-Ed25519`) and a
 different signature construction. Tokens signed with `EdDSA+ML-DSA-*`
-verify only with jwt-pq; treat hybrid mode as experimental. The existing
+verify only where the verifier implements this format (jwt-pq does;
+other JWT libraries do not); treat hybrid mode as experimental. The existing
 format will not change: if that draft is published, its algorithms will
 be added under their own `alg` names and `EdDSA+ML-DSA-*` will be
 deprecated (see the compatibility policy below).
