@@ -23,13 +23,17 @@ async function signatureRejected(token, key, alg) {
 }
 
 // True if a token is refused when offered a key of another parameter
-// set, with the token's own `alg` allowed.
+// set, with the token's own `alg` allowed. jose refuses the key itself
+// with a TypeError before checking the signature; a failed signature
+// check counts too. Anything else propagates.
 async function wrongKeyRejected(token, key, alg) {
   try {
     await jwtVerify(token, key, { algorithms: [alg] });
     return false;
-  } catch {
-    return true;
+  } catch (err) {
+    if (err instanceof TypeError && /algorithm/i.test(err.message)) return true;
+    if (err?.code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED") return true;
+    throw err;
   }
 }
 
