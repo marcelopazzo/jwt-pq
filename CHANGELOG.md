@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `JWT::PQ::KeyMismatchError` (a `KeyError`) for imported private keys whose seed, expanded key and public key do not belong together (#83, #84)
 - `Key.from_seed(algorithm, seed)` derives an ML-DSA key pair from its 32-byte FIPS 204 seed, and `Key#seed` returns the seed of a key created by `generate` or `from_seed` (nil for keys built from an expanded private key). Seeded key generation uses the internal function of the bundled liboqs; with a system or `OQS_LIB` library that does not export it, `from_seed` raises `LiboqsError` (#82)
 - Specs check seeded key generation against all 75 NIST ACVP `ML-DSA-keyGen-FIPS204` vectors and the three RFC 9964 Appendix A.1 example keys, and against OpenSSL where Ruby's OpenSSL supports ML-DSA (#82)
 
 ### Changed
 
 - **Breaking:** private JWKs follow RFC 9964 §4: `JWK#export(include_private: true)` writes the 32-byte seed as `priv` instead of the expanded private key, so they import into other implementations. It raises `KeyError` for a private key without a seed: one loaded from a PEM or a legacy private JWK, or any key generated with a system or `OQS_LIB` liboqs that cannot derive keys from a seed. `JWKSet#export(include_private: true)` raises for such a member, naming its `kid`. `JWK.import` derives the key pair from a seed `priv` and raises `KeyError` if it does not match `pub`. A `priv` holding the expanded key, as jwt-pq wrote before, is still accepted for this release with a one-time deprecation warning (#83)
+- **Breaking:** private PEMs follow RFC 9881 and work with OpenSSL 3.5+ in both directions. `Key#private_to_pem` writes the `seed` form for a key with a seed, and the `expandedKey` form with a correctly encoded public key (PKCS#8 v2) for one without; jwt-pq 0.7 and earlier cannot read them. `Key.from_pem` and `Key.from_pem_pair` read the `seed`, `expandedKey` and `both` forms, check that seed, expanded key and public key agree, and still read the pre-0.8.0 format with a one-time deprecation warning. Malformed private PEMs now raise `KeyError` instead of a `PqcAsn1` error. jwt-pq reads and writes the private-key DER itself, since `pqc_asn1` 0.1.2 cannot read PKCS#8 v2 (#84)
 - **Breaking:** `JWK.import` requires strict base64url (RFC 7515 §2) for `pub` and `priv`: `=` padding, the standard `+` / `/` alphabet and embedded whitespace now raise `KeyError` (#83)
 - The Node.js interop workflow now also exchanges private JWKs with `jose` in both directions, each side deriving the same key from the other's seed and signing with it (#83)
 - `Key.generate` now draws a random seed and derives the key pair from it, so generated keys carry a `seed`. With a liboqs that cannot derive keys from a seed it falls back to liboqs's own key generation (#82)

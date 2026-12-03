@@ -253,21 +253,16 @@ module JWT
         return key if derived.bytesize == pub_bytes.bytesize && OpenSSL.fixed_length_secure_compare(derived, pub_bytes)
 
         key.destroy!
-        raise KeyError, "JWK 'pub' does not match the public key derived from 'priv'"
+        raise KeyMismatchError, "JWK 'pub' does not match the public key derived from 'priv'"
       ensure
         seed.bytesize.times { |i| seed.setbyte(i, 0) }
       end
       private_class_method :key_from_seed
 
-      # The expanded key is not derived here, so check that it belongs to
-      # `pub` by signing a probe message and verifying it with `pub`.
       def self.key_from_expanded(alg, pub_bytes, priv_bytes)
-        key = Key.new(algorithm: alg, public_key: pub_bytes, private_key: priv_bytes)
-        probe = "jwt-pq JWK priv/pub consistency check"
-        return key if MlDsa.new(alg).verify(probe, key.sign(probe), pub_bytes)
-
-        key.destroy!
-        raise KeyError, "JWK 'pub' does not match the expanded private key in 'priv'"
+        Key.send(:from_expanded_key, alg, pub_bytes, priv_bytes)
+      rescue KeyMismatchError
+        raise KeyMismatchError, "JWK 'pub' does not match the expanded private key in 'priv'"
       end
       private_class_method :key_from_expanded
 

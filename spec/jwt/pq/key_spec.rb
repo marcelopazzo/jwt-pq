@@ -333,8 +333,17 @@ RSpec.describe JWT::PQ::Key do
       expect(described_class.from_public_key(:ml_dsa_44, public_key).seed).to be_nil
     end
 
-    it "is nil for a key restored from a private PEM" do
-      expect(described_class.from_pem(described_class.generate(:ml_dsa_44).private_to_pem).seed).to be_nil
+    it "survives a private PEM round trip", :seed_keygen do
+      key = described_class.generate(:ml_dsa_44)
+
+      expect(described_class.from_pem(key.private_to_pem).seed).to eq(key.seed)
+    end
+
+    it "is nil for a key restored from a private PEM without a seed" do
+      key = described_class.generate(:ml_dsa_44)
+      seedless = described_class.new(algorithm: "ML-DSA-44", public_key: key.public_key, private_key: key.private_key)
+
+      expect(described_class.from_pem(seedless.private_to_pem).seed).to be_nil
     end
 
     it "is nil for a generated key when the loaded liboqs cannot derive keys from a seed" do
