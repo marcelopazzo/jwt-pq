@@ -11,28 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `Key#jwk_thumbprint_uri` and `JWK#thumbprint_uri` return the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) JWK Thumbprint URI (`urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>`) of an ML-DSA key. The `kid` emitted by `JWK#export` is unchanged, and `JWKSet#find` / `#[]` accept the URI as well as the bare thumbprint (#97)
-- Specs check the RFC 7638 thumbprint of the three RFC 9964 Appendix A.1 example keys against the `kid` values the RFC publishes (#97)
-- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and from then on one refresh is attempted per 30 seconds until one succeeds. `on_stale:` is called with the error and the set's age on each failed attempt; an exception it raises is reported on `$stderr` and ignored, so the callback must not block (a deadline that fires inside it can be dropped). Off by default, so existing callers see no change (#93)
+- `Key#jwk_thumbprint_uri` and `JWK#thumbprint_uri` return the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) JWK Thumbprint URI (`urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>`) of an ML-DSA key. The `kid` emitted by `JWK#export` is unchanged, and `JWKSet#find` / `#[]` accept the URI as well as the bare thumbprint (#100)
+- Specs check the RFC 7638 thumbprint of the three RFC 9964 Appendix A.1 example keys against the `kid` values the RFC publishes (#100)
+- `JWKSet.fetch` / `Loader#fetch` accept `stale_if_error:` (seconds, default `0`). When a refresh fails after the cache TTL has expired, the last good set is returned for up to that long instead of raising, and from then on one refresh is attempted per 30 seconds until one succeeds. `on_stale:` is called with the error and the set's age on each failed attempt; an exception it raises is reported on `$stderr` and ignored, so the callback must not block (a deadline that fires inside it can be dropped). Off by default, so existing callers see no change (#96)
 
 ### Changed
 
-- `Key#jwk_thumbprint` and `JWK#thumbprint` return a frozen string. The value is memoized on the key, and a caller that mutated it changed the key's `kid` for everyone else (#97)
-- The cross-interop workflow now exchanges whole JWTs with the Node.js `jose` library in both directions for ML-DSA-44, ML-DSA-65 and ML-DSA-87, including public JWKs, thumbprints and negative cases; the existing `dilithium-py` jobs cover all three parameter sets instead of ML-DSA-65 only (#98)
-- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and `resolv` DNS failures. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `IOError`, `Net::*`, `Zlib::*` or `Resolv::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#93)
-- README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#88)
+- `Key#jwk_thumbprint` and `JWK#thumbprint` return a frozen string. The value is memoized on the key, and a caller that mutated it changed the key's `kid` for everyone else (#100)
+- The cross-interop workflow now exchanges whole JWTs with the Node.js `jose` library in both directions for ML-DSA-44, ML-DSA-65 and ML-DSA-87, including public JWKs, thumbprints and negative cases; the existing `dilithium-py` jobs cover all three parameter sets instead of ML-DSA-65 only (#101)
+- `JWKSet.fetch` now raises `JWKSFetchError` for connection resets, broken pipes, unexpected end of stream, malformed HTTP responses, corrupt compressed bodies and `resolv` DNS failures. These previously escaped as raw `Errno::ECONNRESET` / `EPIPE` / `ETIMEDOUT`, `IOError`, `Net::*`, `Zlib::*` or `Resolv::*` exceptions. A non-numeric `cache_ttl` now raises `ArgumentError` (#96)
+- README: a "Token size" section replaces the one-line size note, with measured token, header-line, hybrid and JWK sizes per parameter set and guidance for headers, URLs, cookies and JWKS documents. `MIGRATING.md`'s size table now uses the same measurements, in bytes, and links to the new section (#95)
 
 ### Fixed
 
-- `JWKSet.fetch` rejects a URL with no host (such as `https:/issuer.example/jwks.json`) instead of sending the request to localhost (#93)
-- `JWKSet.fetch` no longer lets `Net::HTTP` silently repeat a timed-out request, which could make a call wait twice the configured timeouts (#93)
-- `JWKSet.fetch` no longer returns a set that was cached by a `strict: false` call to a `strict: true` caller of the same URL: the cache is now kept per URL and `strict` value (#93)
-- A `304 Not Modified` now only revalidates the entry whose `ETag` was sent. If that entry was dropped by `Loader#clear` during the request, or replaced by a set that has itself expired, the document is fetched again in full; a 304 for an entry cached without an `ETag` is an error (#93)
-- An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#90)
+- `JWKSet.fetch` rejects a URL with no host (such as `https:/issuer.example/jwks.json`) instead of sending the request to localhost (#96)
+- `JWKSet.fetch` no longer lets `Net::HTTP` silently repeat a timed-out request, which could make a call wait twice the configured timeouts (#96)
+- `JWKSet.fetch` no longer returns a set that was cached by a `strict: false` call to a `strict: true` caller of the same URL: the cache is now kept per URL and `strict` value (#96)
+- A `304 Not Modified` now only revalidates the entry whose `ETag` was sent. If that entry was dropped by `Loader#clear` during the request, or replaced by a set that has itself expired, the document is fetched again in full; a 304 for an entry cached without an `ETag` is an error (#96)
+- An empty or whitespace-only `OQS_LIB` is now treated as unset, so the vendored liboqs is used instead of failing to load. A library that loads but lacks the `OQS_SIG` functions now raises `JWT::PQ::LiboqsError` rather than a raw `FFI::NotFoundError`, and that error names where the library came from (`OQS_LIB`, the vendored build, or the system liboqs). A path in `OQS_LIB` that cannot be loaded is now reported as such, instead of as a missing vendored build (#94)
 
 ### Security
 
-- README, `SECURITY.md` and `SPEC.md` now state that the component keys of a `HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification, and must not be published in a JWKS: a verifier that trusts a component key by itself loses the protection of the other algorithm. README, `SPEC.md` and `MIGRATING.md` also now say the existing hybrid format will not change: algorithms from `draft-ietf-jose-pq-composite-sigs` would be added under their own `alg` names (#89)
+- README, `SECURITY.md` and `SPEC.md` now state that the component keys of a `HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification, and must not be published in a JWKS: a verifier that trusts a component key by itself loses the protection of the other algorithm. README, `SPEC.md` and `MIGRATING.md` also now say the existing hybrid format will not change: algorithms from `draft-ietf-jose-pq-composite-sigs` would be added under their own `alg` names (#99)
 
 ## [0.6.2] - 2026-12-03
 
