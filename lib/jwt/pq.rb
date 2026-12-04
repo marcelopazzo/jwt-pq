@@ -47,16 +47,21 @@ module JWT
     end
 
     # Whether the active backend can derive ML-DSA keys from a 32-byte
-    # seed. Always true with the OpenSSL backend.
+    # seed. Check it on either backend:
     #
-    # On liboqs, seeded key generation needs an internal function, which jwt-pq
-    # uses only with a liboqs version it has checked (the one it bundles)
-    # and only after a known-answer self-test passes when the library
-    # loads. A system or `OQS_LIB` library of that version that exports the
-    # function works too, and the bundled one does unless its self-test
-    # fails. Without it, {Key.from_seed} raises, and so does importing a
-    # private JWK or PEM that holds only a seed; {Key.generate} still works,
-    # making keys without a seed.
+    # - On liboqs, seeded key generation needs an internal function, which
+    #   jwt-pq uses only with a liboqs version it has checked (the one it
+    #   bundles) and only after a known-answer self-test passes when the
+    #   library loads. A system or `OQS_LIB` library of that version that
+    #   exports the function works too, and the bundled one does unless its
+    #   self-test fails.
+    # - On OpenSSL, keys are derived by reading a seed-only PKCS#8
+    #   document, which OpenSSL accepts by default but a configuration can
+    #   refuse (the `ml-dsa.input_formats` provider option).
+    #
+    # Without it, {Key.from_seed} raises, and so does importing a private
+    # JWK or PEM that holds only a seed; {Key.generate} still works, making
+    # keys without a seed.
     #
     # @param algorithm [Symbol, String, nil] a parameter set such as
     #   `:ml_dsa_65`, or nil for all three.
