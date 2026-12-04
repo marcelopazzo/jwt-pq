@@ -126,8 +126,8 @@ module JWT
       #
       # The same seed always produces the same keypair, so storing the
       # seed is enough to restore the key. RFC 9964 specifies this form
-      # for the JWK `priv` member and RFC 9881 allows it in PKCS#8; jwt-pq
-      # does not read or write seeds in JWKs or PEMs yet.
+      # for the JWK `priv` member, which {JWK} reads and writes, and
+      # RFC 9881 allows it in PKCS#8 (not yet supported in PEMs).
       #
       # Needs the liboqs bundled with jwt-pq: seeded key generation is not
       # in liboqs's public API, and jwt-pq binds the internal function of

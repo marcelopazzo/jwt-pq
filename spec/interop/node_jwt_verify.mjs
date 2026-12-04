@@ -3,8 +3,11 @@
 // exported and verify the JWT it issued, using the `jose` library. Also
 // checks that a tampered token and a key of another parameter set are
 // rejected, and that both sides compute the same RFC 7638 thumbprint.
+// Finally imports jwt-pq's private JWK (RFC 9964 seed `priv`), checks
+// that jose derives the same key, and signs a token with it that the
+// public JWK verifies.
 
-import { calculateJwkThumbprint, importJWK, jwtVerify } from "jose";
+import { SignJWT, calculateJwkThumbprint, exportJWK, importJWK, jwtVerify } from "jose";
 import { PARAMETER_SETS, fail, readCase, tamper } from "./common.mjs";
 
 const inDir = process.argv[2] ?? "interop_out";
@@ -72,6 +75,19 @@ for (const [alg, data] of Object.entries(cases)) {
       fail(`${alg}: token was accepted with a ${otherAlg} key`);
     }
   }
+
+  const priv = data.privateJwk;
+  if (!priv || typeof priv.priv !== "string" || priv.pub !== data.jwk.pub || Buffer.from(priv.priv, "base64url").length !== 32) {
+    fail(`${alg}: jwt-pq's private JWK is missing, has another pub, or priv is not a 32-byte seed`);
+  }
+  const privateKey = await importJWK(priv, alg, { extractable: true });
+  const reexported = await exportJWK(privateKey);
+  if (reexported.pub !== priv.pub || reexported.priv !== priv.priv) {
+    fail(`${alg}: jose derived a different key from jwt-pq's seed`);
+  }
+  const ownToken = await new SignJWT({ sub: "from-ruby-seed" }).setProtectedHeader({ alg }).sign(privateKey);
+  await jwtVerify(ownToken, key, { algorithms: [alg] });
+  console.log(`Node imported Ruby's ${alg} private JWK and signed with it`);
 }
 
-console.log("PASS: Node verified Ruby tokens, rejected tampered tokens and wrong keys, thumbprints agree");
+console.log("PASS: Node verified Ruby tokens, rejected tampered tokens and wrong keys, thumbprints agree, private JWKs import");

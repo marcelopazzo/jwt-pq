@@ -50,6 +50,8 @@ Everything a verifier touches is implemented to RFC 9964:
 - `alg` values `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`
 - Pure ML-DSA with an empty context string (no HashML-DSA)
 - Public JWKs: `kty: "AKP"`, `alg`, and `pub` as the raw FIPS 204 public key
+- Private JWKs: `priv` as the 32-byte ML-DSA seed, checked against `pub` on import
+- Strict base64url (RFC 7515 §2) for `pub` and `priv`: no padding, URL-safe alphabet only
 - JWK Thumbprints over `alg`, `kty`, `pub`
 - SPKI public-key PEMs (raw FIPS 204 public key in the BIT STRING)
 
@@ -57,7 +59,8 @@ How this is checked: verification runs against the NIST ACVP known-answer
 vectors for all three parameter sets. The cross-language interop workflow
 covers all three as well. It exchanges whole JWS tokens with the Node.js
 `jose` library in both directions, each side verifying with the other's
-public JWK and computing the same thumbprint, and it exchanges raw
+public JWK and computing the same thumbprint, and each importing the
+other's private JWK and signing with it. It also exchanges raw
 message signatures with `dilithium-py` in both directions, including
 decoding the `pub` member of an exported JWK. Thumbprints are also
 checked against the `kid` values RFC 9964 publishes for its Appendix A.1
@@ -66,20 +69,12 @@ implementation.
 
 ## Known divergences from the specs
 
-Both divergences concern **private-key serialization only**. Signatures,
-public keys, and thumbprints are unaffected, so tokens signed by jwt-pq
-verify with any conforming implementation and vice versa.
+The one remaining divergence concerns **private-key serialization only**.
+Signatures, public keys, and thumbprints are unaffected, so tokens
+signed by jwt-pq verify with any conforming implementation and vice
+versa.
 
-1. **JWK `priv` is the expanded private key, not the seed.** RFC 9964
-   requires `priv` to be the 32-byte ML-DSA seed. `JWK#export(include_private: true)`
-   emits the expanded FIPS 204 private key instead (2,560 / 4,032 / 4,896
-   bytes for ML-DSA-44 / 65 / 87), and `JWK.import` accepts only that
-   form. A private JWK exported by jwt-pq is therefore not importable by a
-   conforming implementation, and a conforming seed-form private JWK is
-   rejected by jwt-pq with a key-size `KeyError`. Public JWKs — the ones
-   published on `/.well-known/jwks.json` — are not affected.
-
-2. **PKCS#8 private-key PEMs carry the raw expanded key.** RFC 9881
+1. **PKCS#8 private-key PEMs carry the raw expanded key.** RFC 9881
    defines the PKCS#8 `privateKey` content as a DER-encoded `CHOICE` of
    seed, expanded key (a nested `OCTET STRING`), or both, and recommends
    the seed. `Key#private_to_pem` writes the expanded key bytes directly
@@ -93,24 +88,17 @@ verify with any conforming implementation and vice versa.
    with a `KeyError`: an invalid private key size from `from_pem_pair`,
    or a missing public key from `from_pem`.
 
-Until these are resolved, use the JWK `priv` and private PEM forms only
-to move keys between jwt-pq processes. The two gaps have different
-fixes:
+   Until this is resolved, use private PEMs only to move keys between
+   jwt-pq processes, or use a private JWK, which follows RFC 9964. The
+   fix is planned for the next breaking release
+   ([#84](https://github.com/marcelopazzo/jwt-pq/issues/84)); following
+   the compatibility policy below, the import side will keep accepting
+   the current form for at least one minor version.
 
-- **PKCS#8, expanded-key form.** RFC 9881 permits the expanded key, so
-  writing and reading it with the correct inner DER encoding is a change
-  to the serialization layer only. It does not depend on the ML-DSA
-  backend.
-- **Seed forms.** Emitting a seed as JWK `priv`, and importing a seed
-  from a JWK or a seed-form PEM, requires deriving the key pair from the
-  seed. That needs seed-based key generation in the ML-DSA backend (the
-  alternative backend in
-  [#14](https://github.com/marcelopazzo/jwt-pq/issues/14) is one route
-  to it).
-
-Both are planned for future minor releases and will follow the
-compatibility policy below: the import side will keep accepting the
-current form for at least one minor version.
+Resolved: before 0.8.0 the JWK `priv` member held the expanded private
+key instead of the RFC 9964 seed. jwt-pq now writes the seed, and still
+reads the old form for one transition release with a deprecation
+warning.
 
 Any further divergence will be listed here with a link to the commit
 that introduced it.
@@ -150,9 +138,10 @@ rules. Our policy for those changes:
    RFC reference here. The import side will continue accepting the
    previous form for at least one further minor to ease migration.
    (`draft-ietf-cose-dilithium` became RFC 9964 with no change to the
-   `alg`, `kty`, or `pub` values jwt-pq already emitted. The exception
-   is private-key serialization, where jwt-pq has not yet moved to the
-   RFC encodings — see "Known divergences" above.)
+   `alg`, `kty`, or `pub` values jwt-pq already emitted. Private-key
+   serialization followed later: the RFC 9964 seed `priv` in 0.8.0, and
+   the RFC 9881 PKCS#8 encoding still pending — see "Known divergences"
+   above.)
 
 5. **Hybrid mode.** Rule 4 does not apply to `EdDSA+ML-DSA-*`: it is
    jwt-pq's own format, not an earlier revision of

@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `JWKSet.fetch` imports a remote JWKS as public keys and ignores any `priv` member, so a private key from a remote party is never imported, checked or signed with. `JWKSet.import` takes `public_only: true` for the same behaviour (#83)
+- Importing a pre-0.8.0 expanded `priv` checks it against `pub` by its first 32 bytes (rho) and, with liboqs 0.16.0 or later, by a probe signature. Older liboqs versions do not cap ML-DSA's signing loop, so there the probe is skipped and only rho is checked (#83)
+- **Breaking:** private JWKs follow RFC 9964 §4: `JWK#export(include_private: true)` writes the 32-byte seed as `priv` instead of the expanded private key, so they import into other implementations. It raises `KeyError` for a private key without a seed: one loaded from a PEM or a legacy private JWK, or any key generated with a system or `OQS_LIB` liboqs that cannot derive keys from a seed. `JWKSet#export(include_private: true)` raises for such a member, naming its `kid`. `JWK.import` derives the key pair from a seed `priv` and raises `KeyError` if it does not match `pub`. A `priv` holding the expanded key, as jwt-pq wrote before, is still accepted for this release with a one-time deprecation warning (#83)
+- **Breaking:** `JWK.import` requires strict base64url (RFC 7515 §2) for `pub` and `priv`: `=` padding, the standard `+` / `/` alphabet and embedded whitespace now raise `KeyError` (#83)
+- The Node.js interop workflow now also exchanges private JWKs with `jose` in both directions, each side deriving the same key from the other's seed and signing with it (#83)
 - `Key.generate` now draws a random seed and derives the key pair from it, so generated keys carry a `seed`. With a liboqs that cannot derive keys from a seed it falls back to liboqs's own key generation (#82)
 - **Breaking:** `Key#dup` / `#clone` and `HybridKey#dup` / `#clone` now raise `TypeError`. A copy shared the original's secret-key buffer (and now its seed), so destroying either one wiped both, and garbage collecting a copy zeroed the original's key through the copied finalizer. Build an independent key instead, for example from a seed copy you wipe afterwards (`seed = key.seed; Key.from_seed(key.algorithm, seed)`), or by re-importing (#82)
 

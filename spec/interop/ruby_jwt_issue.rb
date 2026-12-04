@@ -3,7 +3,8 @@
 
 # For each ML-DSA parameter set: generate a key with jwt-pq, export the
 # public JWK, and issue a compact JWT with JWT.encode. Writes one
-# <alg>.jwt.json per parameter set for the Node `jose` verifier.
+# <alg>.jwt.json per parameter set for the Node `jose` verifier, with
+# the private JWK (RFC 9964 seed `priv`) for jose to import.
 
 require "jwt/pq"
 require "fileutils"
@@ -28,6 +29,7 @@ INTEROP_PARAMETER_SETS.each do |name, algorithm|
 
   File.write(File.join(out_dir, "#{name}.jwt.json"), JSON.pretty_generate(
                                                        alg: name, jwk: jwk, thumbprint: key.jwk_thumbprint,
+                                                       privateJwk: JWT::PQ::JWK.new(key).export(include_private: true),
                                                        claims: claims, token: token
                                                      ))
 

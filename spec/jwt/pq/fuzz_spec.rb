@@ -49,7 +49,7 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS input" do
   end
 
   describe "JWT::PQ::JWK.import" do
-    it "only surfaces JWT::PQ::KeyError for malformed inputs" do
+    it "only surfaces JWT::PQ::KeyError for malformed inputs", :seed_keygen do
       base = valid_jwk
       r = rng
       mutators = [
@@ -118,7 +118,7 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS input" do
 
   describe "JWT::PQ::JWKSet.import" do
     it "only surfaces JWT::PQ::KeyError for malformed inputs" do
-      jwk = valid_jwk.dup.tap { |h| h.delete(:priv) }
+      jwk = JWT::PQ::JWK.new(JWT::PQ::Key.generate(:ml_dsa_65)).export
       mutators = [
         # Non-Hash/String
         -> {},

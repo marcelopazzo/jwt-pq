@@ -96,10 +96,11 @@ restored = JWT::PQ::Key.from_seed(:ml_dsa_65, seed)
 restored.public_key == key.public_key   # => true
 ```
 
-`Key#seed` is nil for keys built from an expanded private key (a PEM or
-JWK `priv` written by jwt-pq so far), because the expanded key cannot be
-turned back into a seed. `Key#destroy!` zeroes the seed along with the
-private key.
+A private JWK carries the seed as `priv` (RFC 9964), so importing one
+gives a key with a seed. `Key#seed` is nil for keys built from an
+expanded private key (a private PEM, or a JWK `priv` written by jwt-pq
+before 0.8.0), because the expanded key cannot be turned back into a
+seed. `Key#destroy!` zeroes the seed along with the private key.
 
 Treat the seed with the same care as the private key (RFC 9964 §7.1),
 and do not reuse the same 32 bytes as the seed of another key, for
@@ -145,10 +146,9 @@ pub_key  = JWT::PQ::Key.from_pem(pub_pem)
 full_key = JWT::PQ::Key.from_pem_pair(public_pem: pub_pem, private_pem: priv_pem)
 ```
 
-Public PEMs are standard SPKI. Private PEMs, and the `priv` member of a
-private JWK, are not yet in the RFC 9881 / RFC 9964 encodings: use them
-only to move keys between jwt-pq processes, not with OpenSSL or other
-libraries. See [SPEC.md](SPEC.md#known-divergences-from-the-specs).
+Public PEMs are standard SPKI. Private PEMs are not yet in the RFC 9881
+encoding: use them only to move keys between jwt-pq processes, not with
+OpenSSL or other libraries. See [SPEC.md](SPEC.md#known-divergences-from-the-specs).
 
 ### JWK
 
@@ -161,7 +161,7 @@ jwk.export
 
 jwk.export(include_private: true)
 # => { kty: "AKP", alg: "ML-DSA-65", pub: "...", priv: "...", kid: "..." }
-# `priv` is jwt-pq-specific for now — see the note under "PEM serialization"
+# `priv` is the 32-byte seed (RFC 9964 §4)
 
 # Import
 restored = JWT::PQ::JWK.import(jwk_hash)
@@ -172,6 +172,20 @@ key.jwk_thumbprint
 key.jwk_thumbprint_uri
 # => "urn:ietf:params:oauth:jwk-thumbprint:sha-256:Suiu29qbfuaBaR4Ats-c6XQBePB_OpAxAwcTR_0KXVM"
 ```
+
+Private JWKs follow RFC 9964 and are interchangeable with other
+implementations: `priv` is the key's 32-byte seed, and `JWK.import`
+derives the key pair from it and checks that it matches `pub`. A key
+without a seed, such as one loaded from a private PEM, cannot be exported
+as a private JWK; `export(include_private: true)` raises `KeyError` for
+it. With a system or `OQS_LIB` liboqs that cannot derive keys from a
+seed, no key has a seed, so private JWKs cannot be written or read. `pub` and `priv` must be unpadded base64url.
+
+Private JWKs written by jwt-pq before 0.8.0 carry the expanded private
+key as `priv`. `JWK.import` still accepts them for now, with a one-time
+deprecation warning; the key they give has no seed, so it cannot be
+written back as a private JWK. Rotate to a newly generated key, or keep
+the old one as a PEM.
 
 The URI form identifies the key where a URI is expected, such as the
 `sub` or `iss` of a self-issued token. The exported `kid` stays the bare
@@ -431,7 +445,7 @@ jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum sign
 - [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/) — Fully-Specified Algorithms for JOSE and COSE *(published October 2025)*
 - [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) — ML-DSA itself *(final)*
 
-Signatures, public keys, public JWKs, and thumbprints conform to RFC 9964. Private-key serialization (JWK `priv` and PKCS#8 PEM) does not yet. A private JWK's `priv` holds the expanded private key, where RFC 9964 requires the 32-byte seed. A private PEM holds the expanded key too, which RFC 9881 permits, but without the inner DER encoding the RFC defines. Private keys exported by jwt-pq should therefore only be re-imported by jwt-pq.
+Signatures, public keys, JWKs (public and private), and thumbprints conform to RFC 9964. Private PEMs do not yet: they hold the expanded key, which RFC 9881 permits, but without the inner DER encoding the RFC defines, so they should only be re-imported by jwt-pq.
 
 See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the hybrid-mode convention, and the compatibility policy.
 

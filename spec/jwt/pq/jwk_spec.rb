@@ -20,7 +20,7 @@ RSpec.describe JWT::PQ::JWK do
           expect(exported).not_to have_key(:priv)
         end
 
-        it "exports JWK with private key when requested" do
+        it "exports JWK with private key when requested", :seed_keygen do
           exported = jwk.export(include_private: true)
           expect(exported[:priv]).to be_a(String)
         end
@@ -43,7 +43,7 @@ RSpec.describe JWT::PQ::JWK do
           expect(restored).not_to be_private
         end
 
-        it "round-trips a JWK with private key" do
+        it "round-trips a JWK with private key", :seed_keygen do
           exported = jwk.export(include_private: true)
           restored = described_class.import(exported)
 
@@ -103,7 +103,7 @@ RSpec.describe JWT::PQ::JWK do
           expect(decoded.first).to eq(payload)
         end
 
-        it "signs with JWK-imported key, verifies with original" do
+        it "signs with JWK-imported key, verifies with original", :seed_keygen do
           full_jwk = jwk.export(include_private: true)
           restored = described_class.import(full_jwk)
           token = JWT.encode(payload, restored, alg_name)
@@ -241,6 +241,254 @@ RSpec.describe JWT::PQ::JWK do
       jwk[:priv] = "!!!invalid!!!"
       expect { described_class.import(jwk) }
         .to raise_error(JWT::PQ::KeyError, /base64url.*priv/i)
+    end
+  end
+
+  describe "private JWKs (RFC 9964 §4 seed priv)" do
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_65) }
+    let(:zero_seed_priv) { "A" * 43 }
+    let(:rfc_examples) do
+      JSON.parse(File.read(File.expand_path("../../fixtures/rfc9964_appendix_a1_jwks.json", __dir__))).fetch("keys")
+    end
+
+    it "exports priv as the 32-byte seed", :seed_keygen do
+      priv = described_class.new(key).export(include_private: true)[:priv]
+
+      expect(priv).to match(/\A[A-Za-z0-9_-]{43}\z/)
+      expect(Base64.urlsafe_decode64(priv)).to eq(key.seed)
+    end
+
+    it "round-trips a private JWK to the same key pair and seed", :seed_keygen do
+      restored = described_class.import(described_class.new(key).export(include_private: true))
+
+      expect(restored.seed).to eq(key.seed)
+      expect(restored.private_key).to eq(key.private_key)
+      expect(key.verify("m", restored.sign("m"))).to be true
+    end
+
+    it "imports the RFC 9964 Appendix A.1 private keys and writes the same priv back", :seed_keygen do
+      rfc_examples.each do |example|
+        restored = described_class.import(example.merge("priv" => zero_seed_priv))
+        exported = described_class.new(restored).export(include_private: true)
+
+        expect(exported[:priv]).to eq(zero_seed_priv)
+        expect(exported[:pub]).to eq(example["pub"])
+        expect(exported[:kid]).to eq(example["kid"])
+      end
+    end
+
+    it "rejects a seed priv whose derived public key does not match pub", :seed_keygen do
+      jwk = described_class.new(key).export.merge(priv: zero_seed_priv)
+
+      expect { described_class.import(jwk) }.to raise_error(JWT::PQ::KeyError, /does not match/)
+    end
+
+    it "rejects a seed priv with a pub of the wrong size", :seed_keygen do
+      jwk = rfc_examples.first.merge("priv" => zero_seed_priv, "pub" => "AAAA")
+
+      expect { described_class.import(jwk) }.to raise_error(JWT::PQ::KeyError, /does not match/)
+    end
+
+    it "rejects a priv that is neither a seed nor an expanded key" do
+      jwk = described_class.new(key).export.merge(priv: Base64.urlsafe_encode64("x" * 33, padding: false))
+
+      expect { described_class.import(jwk) }.to raise_error(JWT::PQ::KeyError, /expected 32 bytes.*got 33/)
+    end
+
+    it "raises KeyError, not LiboqsError, for a seed priv when seeded keygen is unavailable" do
+      allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, *args|
+        original.call(*args).tap { |m| allow(m).to receive(:seed_keypair_available?).and_return(false) }
+      end
+      jwk = rfc_examples.first.merge("priv" => zero_seed_priv)
+
+      expect { described_class.import(jwk) }.to raise_error(JWT::PQ::KeyError, /cannot derive keys/)
+    end
+
+    it "names the key that has no seed when exporting a JWKS" do
+      seedless = JWT::PQ::Key.new(algorithm: "ML-DSA-65", public_key: key.public_key, private_key: key.private_key)
+
+      expect { JWT::PQ::JWKSet.new([seedless]).export(include_private: true) }
+        .to raise_error(JWT::PQ::KeyError, /#{seedless.jwk_thumbprint}.*no seed/)
+    end
+
+    it "does not spend the deprecation warning on a legacy priv that is rejected" do
+      described_class.instance_variable_set(:@expanded_priv_warned, false)
+      other = JWT::PQ::Key.generate(:ml_dsa_65)
+      mixed = described_class.new(other).export
+                             .merge(priv: Base64.urlsafe_encode64(key.private_key, padding: false))
+
+      expect { expect { described_class.import(mixed) }.to raise_error(JWT::PQ::KeyError) }.not_to output.to_stderr
+    end
+
+    it "refuses to export a private key that has no seed" do
+      seedless = JWT::PQ::Key.new(algorithm: "ML-DSA-65", public_key: key.public_key, private_key: key.private_key)
+
+      expect { described_class.new(seedless).export(include_private: true) }
+        .to raise_error(JWT::PQ::KeyError, /no seed/)
+      expect(described_class.new(seedless).export).not_to have_key(:priv)
+    end
+
+    context "with a pre-0.8.0 priv holding the expanded private key" do
+      let(:legacy) do
+        described_class.new(key).export.merge(priv: Base64.urlsafe_encode64(key.private_key, padding: false))
+      end
+
+      before { described_class.instance_variable_set(:@expanded_priv_warned, false) }
+
+      it "still imports it, without a seed" do
+        restored = nil
+        expect { restored = described_class.import(legacy) }.to output(/deprecated/).to_stderr
+
+        expect(restored).to be_private
+        expect(restored.seed).to be_nil
+        expect(key.verify("m", restored.sign("m"))).to be true
+      end
+
+      it "rejects one whose pub belongs to another key, without signing with it" do
+        other = JWT::PQ::Key.generate(:ml_dsa_65)
+        mixed = legacy.merge(pub: Base64.urlsafe_encode64(other.public_key, padding: false))
+        signed = false
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap { |k| allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) }) }
+        end
+
+        expect { described_class.import(mixed) }.to raise_error(JWT::PQ::KeyError, /does not match/)
+        expect(signed).to be false
+      end
+
+      it "only checks rho, without signing, with a liboqs whose signing loop has no cap" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(false)
+        sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
+        signed = false
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap do |k|
+            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
+          end
+        end
+
+        expect(described_class.import(legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false)))).to be_private
+        expect(signed).to be false
+        other = JWT::PQ::Key.generate(:ml_dsa_65)
+        expect { described_class.import(legacy.merge(pub: Base64.urlsafe_encode64(other.public_key, padding: false))) }
+          .to raise_error(JWT::PQ::KeyError, /does not match/)
+      end
+
+      it "signs to check a key whose rho matches pub but whose secret part does not" do
+        skip "the loaded liboqs does not cap its signing loop" unless JWT::PQ::LibOQS.bounded_signing?
+
+        sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
+        crafted = legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false))
+
+        expect { described_class.import(crafted) }.to raise_error(JWT::PQ::KeyError, /does not match/)
+      end
+
+      it "warns once per process" do
+        expect { 3.times { described_class.import(legacy) } }
+          .to output(/\A[^\n]*deprecated[^\n]*\n\z/).to_stderr
+      end
+
+      it "destroys the half-built key and reports a key that liboqs cannot sign with as KeyError" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # sign is stubbed below
+        built = nil
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          built = original.call(**kwargs)
+          allow(built).to receive(:sign).and_raise(JWT::PQ::SignatureError, "Signing failed")
+          allow(built).to receive(:destroy!).and_call_original
+          built
+        end
+
+        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::KeyError, /Invalid ML-DSA-65 expanded/)
+        expect(built).to have_received(:destroy!)
+      end
+
+      it "lets an error that is not about the key through, after destroying the half-built key" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # sign is stubbed below
+        built = nil
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          built = original.call(**kwargs)
+          allow(built).to receive(:sign).and_raise(JWT::PQ::LiboqsError, "boom")
+          allow(built).to receive(:destroy!).and_call_original
+          built
+        end
+
+        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::LiboqsError, "boom")
+        expect(built).to have_received(:destroy!)
+      end
+    end
+
+    JWT::PQ::MlDsa::ALGORITHMS.each_key do |alg|
+      context "with a pre-0.8.0 #{alg} priv" do
+        let(:alg_key) { JWT::PQ::Key.generate(alg.downcase.tr("-", "_").to_sym) }
+        let(:public_jwk) { described_class.new(alg_key).export }
+
+        before { described_class.instance_variable_set(:@expanded_priv_warned, true) }
+
+        def with_priv(bytes)
+          public_jwk.merge(priv: Base64.urlsafe_encode64(bytes, padding: false))
+        end
+
+        it "imports a key that signs tokens the original verifies" do
+          restored = described_class.import(with_priv(alg_key.private_key))
+          token = JWT.encode({ "sub" => "x" }, restored, alg)
+
+          expect(JWT.decode(token, alg_key, true, algorithms: [alg]).first).to eq("sub" => "x")
+        end
+
+        {
+          "random bytes" => [false, ->(sk) { SecureRandom.random_bytes(sk.bytesize) }],
+          "all zeros" => [false, ->(sk) { ("\0" * sk.bytesize).b }],
+          # These keep rho, so only the probe signature catches them.
+          "a flipped bit in the secret vectors" => [true, ->(sk) { sk.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) } }],
+          "a flipped bit in tr" => [true, ->(sk) { sk.dup.tap { |s| s.setbyte(70, s.getbyte(70) ^ 1) } }]
+        }.each do |what, (needs_probe, corrupt)|
+          it "rejects an expanded key of #{what}" do
+            skip "the loaded liboqs does not cap its signing loop, so the probe does not run" if needs_probe && !JWT::PQ::LibOQS.bounded_signing?
+
+            expect { described_class.import(with_priv(corrupt.call(alg_key.private_key))) }
+              .to raise_error(JWT::PQ::KeyError, /does not match the expanded private key/)
+          end
+        end
+      end
+    end
+  end
+
+  describe "strict base64url (RFC 7515 §2)" do
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
+    let(:jwk) { described_class.new(key).export }
+    let(:pub_bytes) { key.public_key }
+
+    it "rejects padding" do
+      padded = Base64.urlsafe_encode64(pub_bytes + "x".b) # 1313 bytes: needs padding
+      expect(padded).to end_with("=")
+
+      expect { described_class.import(jwk.merge(pub: padded)) }.to raise_error(JWT::PQ::KeyError, /base64url.*pub/)
+    end
+
+    it "rejects the standard base64 alphabet" do
+      standard = jwk[:pub].dup
+      standard[0] = "+"
+      standard[-1] = "/"
+
+      expect { described_class.import(jwk.merge(pub: standard)) }.to raise_error(JWT::PQ::KeyError, /base64url.*pub/)
+    end
+
+    it "rejects whitespace and line breaks" do
+      wrapped = jwk[:pub].scan(/.{1,76}/).join("\n")
+
+      expect { described_class.import(jwk.merge(pub: wrapped)) }.to raise_error(JWT::PQ::KeyError, /base64url.*pub/)
+    end
+
+    it "rejects a length that cannot encode whole bytes" do
+      pub = jwk[:pub] + ("A" * ((1 - jwk[:pub].length) % 4))
+      expect(pub.length % 4).to eq(1)
+
+      expect { described_class.import(jwk.merge(pub: pub)) }
+        .to raise_error(JWT::PQ::KeyError, /base64url.*pub/)
+    end
+
+    it "applies to priv as well" do
+      expect { described_class.import(jwk.merge(priv: "#{"A" * 43}=")) }
+        .to raise_error(JWT::PQ::KeyError, /base64url.*priv/)
     end
   end
 end
