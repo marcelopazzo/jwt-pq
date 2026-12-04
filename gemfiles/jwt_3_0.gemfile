@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # The test suite against the oldest ruby-jwt 3.x (see the ruby-jwt job in
-# .github/workflows/ci.yml). Run with:
+# .github/workflows/ci.yml), with the oldest jwt-eddsa as well. Run with:
 #   BUNDLE_GEMFILE=gemfiles/jwt_3_0.gemfile bundle exec rspec
 
 source "https://rubygems.org"
@@ -13,6 +13,9 @@ gem "jwt", "~> 3.0.0"
 gem "rake"
 gem "rspec", "~> 3.13"
 
+# Kept on 1.x on purpose: the Gemfile and the other gemfiles resolve
+# jwt-eddsa 2.x, so this job is the one that still covers 1.x. jwt-pq does
+# not depend on jwt-eddsa, so applications can be on either.
 gem "jwt-eddsa", "~> 1.0"
 gem "simplecov", require: false
 gem "simplecov-cobertura", require: false
