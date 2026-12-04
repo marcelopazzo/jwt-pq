@@ -95,6 +95,44 @@ jobs:
       - name: Run tests
         run: bundle exec rspec
 
+  openssl:
+    # The OpenSSL 3.5+ backend (#14), and installing without cmake (#86).
+    # The official ruby:*-trixie images link Ruby against Debian's
+    # OpenSSL 3.5 and ship a compiler (pqc_asn1 still needs one) but no
+    # cmake, so liboqs is never built here.
+    name: OpenSSL backend (Ruby ${{ matrix.ruby }}, trixie)
+    runs-on: ubuntu-24.04
+    container: ruby:${{ matrix.ruby }}-trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.4"]
+    env:
+      JWT_PQ_BACKEND: openssl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check there is no cmake
+        run: "! command -v cmake"
+
+      - name: Install dependencies
+        run: bundle install --jobs 4
+
+      - name: Run tests on the OpenSSL backend
+        run: bundle exec rspec
+
+      - name: Install the built gem without cmake
+        run: |
+          gem build jwt-pq.gemspec
+          unset JWT_PQ_BACKEND
+          gem install jwt-pq-*.gem
+
+      - name: Smoke test (default selection falls back to OpenSSL)
+        run: |
+          unset JWT_PQ_BACKEND
+          cd /tmp && ruby -e 'require "jwt/pq"; abort "backend: #{JWT::PQ.backend}" unless JWT::PQ.backend == :openssl' \
+            && ruby "$GITHUB_WORKSPACE/bin/smoke.rb"
+
   smoke:
     name: Smoke test
     runs-on: ubuntu-24.04

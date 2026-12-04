@@ -26,13 +26,15 @@ Gem::Specification.new do |spec|
     "rubygems_mfa_required" => "true"
   }
 
-  spec.requirements = ["cmake >= 3.15", "C compiler (gcc or clang)"]
+  spec.requirements = ["cmake >= 3.15 and a C compiler, unless Ruby is linked against OpenSSL >= 3.5"]
 
   spec.post_install_message = <<~MSG
-    jwt-pq compiles liboqs from source during installation.
-    If the build failed, ensure cmake and a C compiler are installed.
-    To use a system-installed liboqs instead:
+    jwt-pq compiles liboqs from source during installation when cmake is
+    available. Without cmake, it uses the ML-DSA in OpenSSL 3.5+ instead
+    (check with JWT::PQ.backend). To use a system-installed liboqs:
       gem install jwt-pq -- --use-system-libraries
+    To skip liboqs and use OpenSSL even when cmake is present:
+      JWT_PQ_SKIP_LIBOQS=1 gem install jwt-pq
     For hybrid EdDSA+ML-DSA mode, add 'jwt-eddsa' to your Gemfile.
   MSG
 

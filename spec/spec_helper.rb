@@ -28,14 +28,24 @@ RSpec.configure do |config|
   Kernel.srand config.seed
 end
 
+# The suite runs once per backend (JWT_PQ_BACKEND=liboqs|openssl in CI).
+# Selecting it here loads liboqs when that is the backend. Examples
+# tagged :liboqs exercise the FFI layer itself and are skipped on the
+# OpenSSL backend; examples tagged :openssl are skipped on liboqs.
+JWT_PQ_BACKEND = JWT::PQ.backend
+RSpec.configure do |config|
+  config.before(:each, :liboqs) { skip "liboqs backend only" unless JWT_PQ_BACKEND == :liboqs }
+  config.before(:each, :openssl) { skip "OpenSSL backend only" unless JWT_PQ_BACKEND == :openssl }
+end
+
 # Seeded key generation needs the liboqs bundled with jwt-pq. Examples
 # tagged :seed_keygen are skipped with a system or OQS_LIB library that
 # does not provide it, but never with the bundled one: there a missing
 # binding is a bug the keyGen KATs must catch.
-SEED_KEYGEN_AVAILABLE = JWT::PQ::MlDsa::ALGORITHMS.keys.all? { |alg| JWT::PQ::MlDsa.new(alg).seed_keypair_available? }
+SEED_KEYGEN_AVAILABLE = JWT::PQ.seed_keygen_available?
 RSpec.configure do |config|
   config.before(:each, :seed_keygen) do
-    next if SEED_KEYGEN_AVAILABLE || JWT::PQ::LibOQS.bundled?
+    next if SEED_KEYGEN_AVAILABLE || (JWT_PQ_BACKEND == :liboqs && JWT::PQ::LibOQS.bundled?)
 
     skip "the loaded liboqs does not export seeded key generation"
   end

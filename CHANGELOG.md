@@ -14,9 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `JWT::PQ::KeyMismatchError` (a `KeyError`) for imported private keys whose seed, expanded key and public key do not belong together (#83, #84)
 - `Key.from_seed(algorithm, seed)` derives an ML-DSA key pair from its 32-byte FIPS 204 seed, and `Key#seed` returns the seed of a key created by `generate` or `from_seed` (nil for keys built from an expanded private key). Seeded key generation uses the internal function of the bundled liboqs; it is bound only for the liboqs version it was checked against, and runs a NIST known-answer self-test per parameter set each time the library loads. With a system or `OQS_LIB` library that does not export it, or a library that fails the self-test, `from_seed` raises `LiboqsError` (#82)
 - `JWT::PQ.seed_keygen_available?(algorithm = nil)` tells whether the loaded liboqs can derive keys from a seed (#82)
+- OpenSSL 3.5+ backend for ML-DSA, through Ruby's `openssl` extension. liboqs stays the default when it loads; otherwise jwt-pq falls back to OpenSSL. `JWT_PQ_BACKEND=liboqs|openssl` forces one, `JWT::PQ.backend` reports the active one, and `JWT::PQ::BackendError` (now the superclass of `LiboqsError`) is raised when none can be used (#14)
+- `gem install` no longer needs cmake when Ruby's OpenSSL has ML-DSA: the liboqs build is skipped with a notice. `JWT_PQ_SKIP_LIBOQS=1` or `--without-liboqs` skips it even when cmake is present. Without cmake or OpenSSL ML-DSA, the install fails naming both options (#86)
 - Specs check seeded key generation against all 75 NIST ACVP `ML-DSA-keyGen-FIPS204` vectors and the three RFC 9964 Appendix A.1 example keys, and against OpenSSL where Ruby's OpenSSL supports ML-DSA (#82)
 
 ### Changed
+- liboqs is loaded lazily, when the backend is first used, so `require "jwt/pq"` no longer raises `LiboqsError` on a host without it (#14)
 
 - `JWKSet.fetch` imports a remote JWKS as public keys and ignores any `priv` member, so a private key from a remote party is never imported, checked or signed with. `JWKSet.import` takes `public_only: true` for the same behaviour (#83)
 - Importing a pre-0.8.0 expanded `priv` checks it against `pub` by its first 32 bytes (rho) and, with liboqs 0.16.0 or later, by a probe signature. Older liboqs versions do not cap ML-DSA's signing loop, so there the probe is skipped and only rho is checked (#83)

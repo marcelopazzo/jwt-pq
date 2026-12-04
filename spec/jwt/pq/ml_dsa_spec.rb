@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+# These examples exercise the liboqs FFI layer, which is not loaded on
+# the OpenSSL backend.
+return unless JWT::PQ.backend == :liboqs
+
 RSpec.describe JWT::PQ::MlDsa do
   described_class::ALGORITHMS.each_key do |alg_name|
     context "with #{alg_name}" do
@@ -120,6 +124,50 @@ RSpec.describe JWT::PQ::MlDsa do
       expect { described_class.new("ML-DSA-999") }.to raise_error(
         JWT::PQ::UnsupportedAlgorithmError, /ML-DSA-999/
       )
+    end
+  end
+
+  describe JWT::PQ::MlDsa::KeyHandle do
+    describe ".finalizer_for (GC safety net)" do
+      it "returns a proc that zeros the given FFI buffer when called" do
+        size = 32
+        buffer = FFI::MemoryPointer.new(:uint8, size).put_bytes(0, "A" * size)
+
+        finalizer = described_class.finalizer_for(buffer)
+        expect(finalizer).to be_a(Proc)
+        finalizer.call
+
+        expect(buffer.read_bytes(size)).to eq("\0" * size)
+      end
+
+      it "is idempotent — calling the proc on an already-zeroed buffer is a no-op" do
+        size = 16
+        buffer = FFI::MemoryPointer.new(:uint8, size).put_bytes(0, "B" * size)
+        finalizer = described_class.finalizer_for(buffer)
+
+        finalizer.call
+        expect { finalizer.call }.not_to raise_error
+        expect(buffer.read_bytes(size)).to eq("\0" * size)
+      end
+    end
+
+    it "holds no secret-key buffer for a verification-only key" do
+      key = JWT::PQ::Key.generate(:ml_dsa_44)
+      handle = JWT::PQ::MlDsa.new("ML-DSA-44").load_key(key.public_key, nil)
+
+      expect(handle).not_to be_private
+      expect(handle.instance_variable_get(:@sk_buffer)).to be_nil
+    end
+
+    it "zeros the secret-key buffer on clear_private!" do
+      key = JWT::PQ::Key.generate(:ml_dsa_44)
+      handle = JWT::PQ::MlDsa.new("ML-DSA-44").load_key(key.public_key, key.private_key)
+      buffer = handle.instance_variable_get(:@sk_buffer)
+
+      handle.clear_private!
+
+      expect(buffer.read_bytes(key.private_key.bytesize)).to eq("\0" * key.private_key.bytesize)
+      expect(handle).not_to be_private
     end
   end
 end

@@ -4,6 +4,10 @@ require "json"
 require "open3"
 require "rbconfig"
 
+# These examples exercise the liboqs FFI layer, which is not loaded on
+# the OpenSSL backend.
+return unless JWT::PQ.backend == :liboqs
+
 RSpec.describe JWT::PQ::LibOQS do
   describe ".lib_path" do
     around do |example|
@@ -119,6 +123,7 @@ RSpec.describe JWT::PQ::LibOQS do
       script = <<~'SCRIPT'
         begin
           require "jwt/pq"
+          JWT::PQ::Backend.use!(:liboqs)
           puts "LOADED"
         rescue JWT::PQ::LiboqsError => e
           puts "LiboqsError: #{e.message}"
@@ -195,6 +200,7 @@ RSpec.describe JWT::PQ::LibOQS do
           end
         end
         require "jwt/pq"
+        JWT::PQ::Backend.use!(:liboqs)
         print JWT::PQ::MlDsa.new("ML-DSA-44").seed_keypair_available?
       SCRIPT
       out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
@@ -223,6 +229,7 @@ RSpec.describe JWT::PQ::LibOQS do
             end
           end
           require "jwt/pq"
+          JWT::PQ::Backend.use!(:liboqs)
           print %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].map { |a| JWT::PQ::MlDsa.new(a).seed_keypair_available? }.join(",")
           key = JWT::PQ::Key.generate(:ml_dsa_65)
           print " ", key.seed.nil?, " ", key.verify("m", key.sign("m"))
@@ -265,6 +272,7 @@ RSpec.describe JWT::PQ::LibOQS do
           end
         end
         require "jwt/pq"
+        JWT::PQ::Backend.use!(:liboqs)
         print %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].map { |a| JWT::PQ::MlDsa.new(a).seed_keypair_available? }.join(",")
       SCRIPT
       out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)

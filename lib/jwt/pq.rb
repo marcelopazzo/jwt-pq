@@ -2,8 +2,9 @@
 
 require_relative "pq/version"
 require_relative "pq/errors"
-require_relative "pq/liboqs"
 require_relative "pq/ml_dsa"
+require_relative "pq/openssl_ml_dsa"
+require_relative "pq/backend"
 require_relative "pq/pkcs8"
 require_relative "pq/key"
 require_relative "pq/algorithms/ml_dsa"
@@ -61,7 +62,23 @@ module JWT
     # @return [Boolean]
     def self.seed_keygen_available?(algorithm = nil)
       names = algorithm ? [Key.send(:resolve_algorithm, algorithm)] : MlDsa::ALGORITHMS.keys
-      names.all? { |name| MlDsa.new(name).seed_keypair_available? }
+      names.all? { |name| Backend.ml_dsa(name).seed_keypair_available? }
+    end
+
+    # The library doing the ML-DSA work in this process.
+    #
+    # `:liboqs` (the bundled build, a system library, or `OQS_LIB`) when it
+    # loads, otherwise `:openssl` when Ruby is linked against OpenSSL 3.5+
+    # with ML-DSA. Set `JWT_PQ_BACKEND=liboqs` or `JWT_PQ_BACKEND=openssl`
+    # to force one. Chosen on first use and fixed for the process.
+    #
+    # Keys and tokens are the same on both: a key made on one backend
+    # signs and verifies on the other. liboqs is faster (see bench/).
+    #
+    # @return [Symbol] `:liboqs` or `:openssl`.
+    # @raise [BackendError] if no backend can be used, or the forced one cannot.
+    def self.backend
+      Backend.name
     end
 
     # Drop the cache of liboqs signature handles held by this process.
@@ -76,6 +93,8 @@ module JWT
     #
     # @example Unicorn
     #   after_fork { |_server, _worker| JWT::PQ.reset_handles! }
+    #
+    # A no-op on the OpenSSL backend, which caches nothing per process.
     #
     # @return [void]
     def self.reset_handles!

@@ -86,13 +86,13 @@ module JWT
       # @raise [KeyError] if a key's byte size does not match the algorithm.
       def initialize(algorithm:, public_key:, private_key: nil)
         @algorithm = resolve_algorithm(algorithm)
-        @ml_dsa = MlDsa.new(@algorithm)
+        @ml_dsa = Backend.ml_dsa(@algorithm)
         @public_key = public_key
         @private_key = private_key
         @op_mutex = Mutex.new
 
         validate!
-        init_ffi_buffers!
+        @handle = @ml_dsa.load_key(@public_key, @private_key)
       end
 
       # Generate a new keypair for the given algorithm.
@@ -108,7 +108,7 @@ module JWT
       # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
       def self.generate(algorithm)
         alg_name = resolve_algorithm(algorithm)
-        ml_dsa = MlDsa.new(alg_name)
+        ml_dsa = Backend.ml_dsa(alg_name)
         unless ml_dsa.seed_keypair_available?
           pk, sk = ml_dsa.keypair
           return new(algorithm: alg_name, public_key: pk, private_key: sk)
@@ -150,7 +150,7 @@ module JWT
       # @raise [LiboqsError] if the loaded liboqs cannot derive keys from a seed.
       def self.from_seed(algorithm, seed)
         alg_name = resolve_algorithm(algorithm)
-        pk, sk = MlDsa.new(alg_name).keypair_from_seed(seed)
+        pk, sk = Backend.ml_dsa(alg_name).keypair_from_seed(seed)
         key = new(algorithm: alg_name, public_key: pk, private_key: sk)
         key.send(:attach_seed, unshared_copy(seed))
         key
@@ -178,9 +178,7 @@ module JWT
       # @raise [SignatureError] if liboqs reports a signing failure.
       def sign(data)
         @op_mutex.synchronize do
-          raise KeyError, "Private key not available — cannot sign" unless @sk_buffer
-
-          @ml_dsa.sign_with_sk_buffer(data, @sk_buffer)
+          @handle.sign(data)
         end
       end
 
@@ -194,7 +192,7 @@ module JWT
       # @return [Boolean] true if the signature is valid, false otherwise.
       def verify(data, signature)
         @op_mutex.synchronize do
-          @ml_dsa.verify_with_pk_buffer(data, signature, @pk_buffer)
+          @handle.verify(data, signature)
         end
       end
 
@@ -229,8 +227,7 @@ module JWT
           @private_key = nil
           wipe!(@seed)
           @seed = nil
-          @sk_buffer&.clear
-          @sk_buffer = nil
+          @handle.clear_private!
         end
         true
       end
@@ -442,7 +439,7 @@ module JWT
       # @api private
       def self.from_pkcs8_seed(contents, public_key)
         alg = contents.algorithm
-        return from_pkcs8_without_seed_keygen(contents, public_key) unless MlDsa.new(alg).seed_keypair_available?
+        return from_pkcs8_without_seed_keygen(contents, public_key) unless Backend.ml_dsa(alg).seed_keypair_available?
 
         key = from_seed(alg, contents.seed)
         if contents.expanded_key && !same_bytes?(key.private_key, contents.expanded_key)
@@ -497,7 +494,7 @@ module JWT
         return key unless LibOQS.bounded_signing?
 
         probe = "jwt-pq private/public key consistency check"
-        return key if MlDsa.new(alg).verify(probe, key.sign(probe), public_key)
+        return key if Backend.ml_dsa(alg).verify(probe, key.sign(probe), public_key)
 
         raise KeyMismatchError, "The public key does not match the expanded private key"
       rescue StandardError => e
@@ -535,17 +532,6 @@ module JWT
 
       # @api private
       #
-      # Build a GC finalizer that zeros the given FFI buffer before it is
-      # freed. Defined at the class level so the returned proc closes over
-      # the buffer only — capturing `self` would keep the Key alive forever
-      # and the finalizer would never run. Calling `.clear` on an already
-      # zeroed buffer (after an explicit {#destroy!}) is a safe no-op.
-      private_class_method def self.finalizer_for(sk_buffer)
-        proc { sk_buffer.clear }
-      end
-
-      # @api private
-      #
       # A binary copy of `bytes` in its own newly allocated buffer. `dup`
       # and `String#b` may share the source's buffer (copy on write), and
       # then wiping one String moves it to a new buffer instead of zeroing
@@ -558,7 +544,7 @@ module JWT
 
       # @api private
       #
-      # Like {.finalizer_for}, for the seed String: zeroes it before the
+      # A GC finalizer for the seed String: zeroes it before the
       # String's memory is released if {#destroy!} was never called.
       private_class_method def self.seed_finalizer_for(seed)
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
@@ -570,28 +556,6 @@ module JWT
                            :from_expanded_key, :same_bytes?, :warn_legacy_pem
 
       private
-
-      # Allocate and populate the FFI buffers for the public key and (when
-      # present) the private key. Done eagerly at construction time to
-      # avoid a thread-safety race on lazy initialization: `@var ||= ...`
-      # is not atomic under MRI, so two threads concurrently calling
-      # {#sign} on a fresh key could each allocate separate
-      # FFI::MemoryPointers holding a copy of the secret key; the loser's
-      # copy then lingers in memory until GC, unzeroed. Eager init makes
-      # each Key hold exactly one copy of each key buffer for its lifetime.
-      #
-      # A GC finalizer zeros `@sk_buffer` before FFI releases its memory,
-      # so a forgotten {#destroy!} cannot leak secret key bytes to the
-      # allocator. {#destroy!} remains the preferred explicit path; the
-      # finalizer is a last-resort safety net. The finalizer closes over
-      # the buffer only — not `self` — so it does not pin the Key from GC.
-      def init_ffi_buffers!
-        @pk_buffer = FFI::MemoryPointer.new(:uint8, @public_key.bytesize).put_bytes(0, @public_key)
-        return unless @private_key
-
-        @sk_buffer = FFI::MemoryPointer.new(:uint8, @private_key.bytesize).put_bytes(0, @private_key)
-        ObjectSpace.define_finalizer(self, self.class.send(:finalizer_for, @sk_buffer))
-      end
 
       def resolve_algorithm(algorithm)
         self.class.send(:resolve_algorithm, algorithm)

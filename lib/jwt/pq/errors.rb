@@ -5,8 +5,12 @@ module JWT
     # Base class for all jwt-pq errors.
     class Error < StandardError; end
 
+    # Raised when no ML-DSA backend can be used, or the one forced with
+    # `JWT_PQ_BACKEND` cannot.
+    class BackendError < Error; end
+
     # Raised when liboqs reports a failure or is missing at load time.
-    class LiboqsError < Error; end
+    class LiboqsError < BackendError; end
 
     # Raised when a requested algorithm name is not supported.
     class UnsupportedAlgorithmError < Error; end

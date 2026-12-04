@@ -25,7 +25,8 @@ classical and ML-DSA tokens side by side until the old key is retired.
 ## Requirements
 
 - Ruby >= 3.2
-- CMake >= 3.15 and a C compiler — gcc or clang (for building the bundled liboqs)
+- A C compiler (gcc or clang)
+- Either CMake >= 3.15 (to build the bundled liboqs) or a Ruby linked against OpenSSL >= 3.5 (see [Backends](#backends))
 
 ## Installation
 
@@ -38,6 +39,14 @@ gem "jwt-eddsa"
 ```
 
 liboqs is automatically compiled from source during gem installation (ML-DSA algorithms only, ~30 seconds).
+Without cmake, the install skips liboqs and jwt-pq uses the ML-DSA in OpenSSL 3.5+ instead, as long as the
+Ruby doing the install is linked against it. To skip liboqs even when cmake is present:
+
+```bash
+JWT_PQ_SKIP_LIBOQS=1 gem install jwt-pq
+# or
+gem install jwt-pq -- --without-liboqs
+```
 
 ### Using system liboqs
 
@@ -475,7 +484,17 @@ Numbers are illustrative — rerun `bundle exec ruby bench/sign_throughput.rb` o
 
 ## Backends
 
-ML-DSA operations are delegated to [liboqs](https://github.com/open-quantum-safe/liboqs), bundled and compiled during `gem install`. An alternative OpenSSL 3.5+ backend is tracked in [#14](https://github.com/marcelopazzo/jwt-pq/issues/14) and will be added once OpenSSL 3.5 ships widely in distros.
+ML-DSA runs on one of two backends, chosen once per process:
+
+| Backend | Used when | Notes |
+|---|---|---|
+| `:liboqs` | liboqs loads (bundled, system, or `OQS_LIB`) | Default. Faster: signing is 3.5x to 4.9x faster than OpenSSL on arm64 ([#14](https://github.com/marcelopazzo/jwt-pq/issues/14)). |
+| `:openssl` | liboqs is not available and Ruby's OpenSSL is 3.5+ with ML-DSA | No cmake, no liboqs. Uses Ruby's `openssl` extension. |
+
+`JWT::PQ.backend` returns the active one. Force one with `JWT_PQ_BACKEND=liboqs` or
+`JWT_PQ_BACKEND=openssl`; if the forced backend cannot be used, the first ML-DSA operation raises
+`JWT::PQ::BackendError` (`LiboqsError` is a subclass). Keys, signatures, PEMs and JWKs are the same on
+both: a key made on one backend works on the other. `JWT::PQ.reset_handles!` is a no-op on OpenSSL.
 
 ## Specification tracking
 

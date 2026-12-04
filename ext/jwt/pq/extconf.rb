@@ -33,18 +33,51 @@ def use_system_libraries?
     enable_config("system-libraries", false)
 end
 
+def skip_liboqs?
+  %w[1 true yes].include?(ENV.fetch("JWT_PQ_SKIP_LIBOQS", "").strip.downcase) ||
+    !with_config("liboqs", true)
+end
+
+# Same probe as JWT::PQ::OpenSSLMlDsa.supported?, run by the Ruby doing
+# the install, which is the Ruby that will load the gem.
+def openssl_ml_dsa?
+  require "openssl"
+  OpenSSL::PKey.respond_to?(:new_raw_private_key) &&
+    !OpenSSL::PKey.generate_key("ML-DSA-44").nil?
+rescue LoadError, StandardError
+  false
+end
+
+def openssl_version
+  require "openssl"
+  OpenSSL::OPENSSL_LIBRARY_VERSION
+rescue LoadError
+  "no openssl extension"
+end
+
+def skip_build_for_openssl(reason)
+  $stdout.puts "jwt-pq: #{reason}; not building liboqs. " \
+               "ML-DSA will use OpenSSL (#{openssl_version})."
+  write_dummy_makefile
+  exit 0
+end
+
 def check_cmake!
   cmake = find_executable("cmake")
   unless cmake
+    skip_build_for_openssl("cmake not found") if openssl_ml_dsa?
+
     abort <<~MSG
-      ERROR: cmake is required to compile liboqs for jwt-pq.
+      ERROR: jwt-pq needs an ML-DSA backend, and neither is available.
 
-      Install it with:
-        macOS:  brew install cmake
-        Ubuntu: sudo apt-get install cmake
+      1. liboqs, compiled during install: needs cmake.
+           macOS:  brew install cmake
+           Ubuntu: sudo apt-get install cmake
+         Or install liboqs yourself and use:
+           gem install jwt-pq -- --use-system-libraries
 
-      Alternatively, install liboqs manually and use:
-        gem install jwt-pq -- --use-system-libraries
+      2. OpenSSL 3.5 or later with ML-DSA, linked into this Ruby
+         (this Ruby has #{openssl_version}). No cmake needed.
     MSG
   end
   cmake
@@ -173,6 +206,15 @@ if use_system_libraries?
   $stdout.puts "jwt-pq: using system liboqs (--use-system-libraries)"
   write_dummy_makefile
   exit 0
+end
+
+if skip_liboqs?
+  unless openssl_ml_dsa?
+    abort "ERROR: JWT_PQ_SKIP_LIBOQS / --without-liboqs was given, but this Ruby's OpenSSL " \
+          "(#{openssl_version}) has no ML-DSA, so jwt-pq would have no backend. OpenSSL 3.5 or later is needed."
+  end
+
+  skip_build_for_openssl("JWT_PQ_SKIP_LIBOQS / --without-liboqs given")
 end
 
 check_cmake!
