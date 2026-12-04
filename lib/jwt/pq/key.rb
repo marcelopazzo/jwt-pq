@@ -484,13 +484,15 @@ module JWT
       # bytes of its public key (FIPS 204 Algorithms 22 and 24), which
       # rejects random bytes and the key of another public key. Then by
       # signing a probe message and verifying it with `public_key`, which
-      # catches the rest. The bundled liboqs 0.16.0 (mldsa-native) bounds
-      # its signing loop (MLD_CONFIG_MAX_SIGNING_ATTEMPTS) and reports
-      # exhaustion as an error, so signing with a crafted key always ends
-      # there; an older system liboqs may not (see SECURITY.md).
+      # catches the rest, but only with a liboqs that caps its signing
+      # loop ({LibOQS.bounded_signing?}): with an older one, a crafted key
+      # whose rho matches could keep the probe signing forever, so the
+      # check stops at rho there (see SECURITY.md).
       def self.from_expanded_key(alg, public_key, private_key)
         key = new(algorithm: alg, public_key: public_key, private_key: private_key)
         raise KeyMismatchError, "The public key does not match the expanded private key" unless OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+
+        return key unless LibOQS.bounded_signing?
 
         probe = "jwt-pq private/public key consistency check"
         return key if MlDsa.new(alg).verify(probe, key.sign(probe), public_key)

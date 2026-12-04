@@ -94,6 +94,19 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         expect(signed).to be false
       end
 
+      it "only checks rho, without signing, with a liboqs whose signing loop has no cap" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(false)
+        signed = false
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap do |k|
+            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
+          end
+        end
+
+        expect(JWT::PQ::Key.from_pem(seedless(key).private_to_pem).private_key).to eq(key.private_key)
+        expect(signed).to be false
+      end
+
       it "rejects a public key that does not match the private key" do
         other = JWT::PQ::Key.generate(alg)
 
