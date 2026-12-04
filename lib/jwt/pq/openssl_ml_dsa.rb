@@ -115,9 +115,24 @@ module JWT
         raise BackendError, "Keypair generation failed for #{@algorithm}: #{e.message}"
       end
 
-      # OpenSSL always implements ML-DSA.KeyGen_internal.
+      # Whether this OpenSSL derives keys from a seed: it reads seed-only
+      # PKCS#8, the only route the binding has. A configuration can refuse
+      # that format (the `ml-dsa.input_formats` provider option), in which
+      # case Key.generate falls back to OpenSSL's own key generation.
       def seed_keypair_available?
-        true
+        self.class.seed_import?
+      end
+
+      # Whether OpenSSL reads a seed-only ML-DSA PKCS#8 document, checked
+      # once per process.
+      def self.seed_import?
+        return @seed_import if defined?(@seed_import)
+
+        seed = "\0".b * MlDsa::SEED_SIZE
+        der = PKCS8.build("ML-DSA-44", seed: seed)
+        @seed_import = OpenSSL::PKey.read(der).respond_to?(:raw_private_key)
+      rescue OpenSSL::PKey::PKeyError, ArgumentError
+        @seed_import = false
       end
 
       # Derive the keypair for a 32-byte seed, through a seed-only

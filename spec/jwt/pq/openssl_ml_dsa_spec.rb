@@ -117,6 +117,33 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
     it "reports itself as the openssl backend" do
       expect(described_class.backend_name).to eq(:openssl)
     end
+
+    describe "when OpenSSL refuses seed-only PKCS#8" do
+      around do |example|
+        saved = described_class.instance_variable_get(:@seed_import)
+        described_class.remove_instance_variable(:@seed_import) if described_class.instance_variable_defined?(:@seed_import)
+        example.run
+      ensure
+        described_class.instance_variable_set(:@seed_import, saved) unless saved.nil?
+      end
+
+      before do
+        allow(OpenSSL::PKey).to receive(:read).and_call_original
+        allow(OpenSSL::PKey).to receive(:read).with(satisfy { |der| der.is_a?(String) && der.bytesize < 100 })
+                                              .and_raise(OpenSSL::PKey::PKeyError, "unsupported input format")
+      end
+
+      it "reports seeded key generation as unavailable" do
+        expect(described_class.new("ML-DSA-44").seed_keypair_available?).to be false
+      end
+
+      it "still generates keys, without a seed", :openssl do
+        key = JWT::PQ::Key.generate(:ml_dsa_44)
+
+        expect(key.seed).to be_nil
+        expect(key.verify("m", key.sign("m"))).to be true
+      end
+    end
   end
 
   # Not tied to the active backend: runs wherever both load, such as the
