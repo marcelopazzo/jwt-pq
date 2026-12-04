@@ -110,9 +110,10 @@ example an Ed25519 key: derive separate seeds for separate keys.
 Seeded key generation is not part of liboqs's public API, so jwt-pq
 binds an internal liboqs function, only for the liboqs version it
 bundles (0.16.0) and only after a known-answer self-test passes when
-the library loads. The bundled library always qualifies; a system or
-`OQS_LIB` library qualifies if it is that version and exports the
-function. Check with `JWT::PQ.seed_keygen_available?` (optionally for one
+the library loads. The bundled library qualifies when that self-test
+passes (it does on every platform CI covers); a system or `OQS_LIB`
+library qualifies if it is that version, exports the function and
+passes the self-test. Check with `JWT::PQ.seed_keygen_available?` (optionally for one
 parameter set). Without it, `Key.from_seed` raises
 `JWT::PQ::LiboqsError`, and `Key.generate` falls back to liboqs's own key
 generation (with `Key#seed` nil).
