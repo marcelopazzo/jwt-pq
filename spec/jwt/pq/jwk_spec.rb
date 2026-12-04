@@ -356,6 +356,23 @@ RSpec.describe JWT::PQ::JWK do
         expect(signed).to be false
       end
 
+      it "only checks rho, without signing, with a liboqs whose signing loop has no cap" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(false)
+        sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
+        signed = false
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap do |k|
+            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
+          end
+        end
+
+        expect(described_class.import(legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false)))).to be_private
+        expect(signed).to be false
+        other = JWT::PQ::Key.generate(:ml_dsa_65)
+        expect { described_class.import(legacy.merge(pub: Base64.urlsafe_encode64(other.public_key, padding: false))) }
+          .to raise_error(JWT::PQ::KeyError, /does not match/)
+      end
+
       it "signs to check a key whose rho matches pub but whose secret part does not" do
         sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
         crafted = legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false))

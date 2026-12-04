@@ -260,7 +260,7 @@ module JWT
       private_class_method :key_from_seed
 
       # The expanded key is not derived here: Key.from_expanded_key checks
-      # it against `pub` (rho, then a probe signature). Errors name the JWK member.
+      # it against `pub` (rho, then a probe signature where liboqs caps signing). Errors name the JWK member.
       def self.key_from_expanded(alg, pub_bytes, priv_bytes)
         Key.send(:from_expanded_key, alg, pub_bytes, priv_bytes)
       rescue KeyMismatchError
