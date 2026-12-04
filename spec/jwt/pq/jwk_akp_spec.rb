@@ -196,6 +196,19 @@ RSpec.describe JWT::PQ::JWK::AKP do
       expect(Marshal.load(Marshal.dump(jwk)).export).to eq(jwk.export)
     end
 
+    it "is no longer private once its signing key is destroyed", :seed_keygen do
+      held = JWT::JWK.new(JWT::PQ::Key.generate(:ml_dsa_65))
+      imported = JWT::JWK.import(roundtrip(JWT::JWK.new(key).export(include_private: true)))
+
+      [held, imported].each do |jwk|
+        jwk.signing_key.destroy!
+
+        expect(jwk).not_to be_private
+        expect(jwk.export(include_private: true)).not_to have_key(:priv)
+        expect(JWT::JWK::Set.new([jwk]).first).not_to be_private
+      end
+    end
+
     it "reuses the keys of the JWK it re-wraps" do
       jwk = JWT::JWK.new(key)
       member = JWT::JWK::Set.new([jwk]).first

@@ -100,7 +100,12 @@ module JWT
 
         # @return [Boolean] true when the JWK carries a private key.
         def private?
-          !self[:priv].nil? || !@held_signing_key.nil?
+          # A signing key already built or held decides: after its
+          # destroy! the JWK no longer has a private key to sign with or
+          # export.
+          return @signing_key.private? if @signing_key
+
+          !self[:priv].nil?
         end
 
         # The required members, over which the RFC 7638 thumbprint is taken
