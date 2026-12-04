@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ML-DSA keys work through ruby-jwt's JWK API: `JWT::PQ::JWK::AKP` registers the RFC 9964 `AKP` key type, so `JWT::JWK.new(pq_key)`, `JWT::JWK.import(hash)`, `JWT::JWK::Set` (including sets mixed with RSA, EC and OKP keys) and `JWT.decode(..., jwks:)` accept ML-DSA keys. The default `kid` is the RFC 7638 thumbprint, a caller `kid` is kept, and the key is built on first use. Works with ruby-jwt 3.0 and later; CI covers 3.0, the locked 3.2 and the newest 3.x (#85)
+- CI runs the suite against the oldest and newest supported ruby-jwt 3.x (#85)
 - `JWT::PQ::KeyMismatchError` (a `KeyError`) for imported private keys whose seed, expanded key and public key do not belong together (#83, #84)
 - `Key.from_seed(algorithm, seed)` derives an ML-DSA key pair from its 32-byte FIPS 204 seed, and `Key#seed` returns the seed of a key created by `generate` or `from_seed` (nil for keys built from an expanded private key). Seeded key generation uses the internal function of the bundled liboqs; it is bound only for the liboqs version it was checked against, and runs a NIST known-answer self-test per parameter set each time the library loads. With a system or `OQS_LIB` library that does not export it, or a library that fails the self-test, `from_seed` raises `LiboqsError` (#82)
 - `JWT::PQ.seed_keygen_available?(algorithm = nil)` tells whether the loaded liboqs can derive keys from a seed (#82)
