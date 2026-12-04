@@ -110,6 +110,66 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         expect { JWT::PQ::Key.from_pem(restored.private_to_pem) }.not_to output.to_stderr
       end
 
+      context "when the loaded liboqs cannot derive keys from a seed", :seed_keygen do
+        let!(:key) { JWT::PQ::Key.generate(alg) } # built with a seed, before the stub
+        let(:seed_pem) { key.private_to_pem }
+        let(:both_pem) do
+          pem_of(build_doc(alg, builder.tlv(0x30, builder.tlv(0x04, key.seed) + builder.tlv(0x04, key.private_key))))
+        end
+
+        before do
+          allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, *args|
+            original.call(*args).tap { |m| allow(m).to receive(:seed_keypair_available?).and_return(false) }
+          end
+        end
+
+        it "rejects the seed form, with or without the public key" do
+          expect { JWT::PQ::Key.from_pem(seed_pem) }.to raise_error(JWT::PQ::KeyError, /holds a seed.*cannot derive/)
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: key.to_pem, private_pem: seed_pem) }
+            .to raise_error(JWT::PQ::KeyError, /holds a seed.*cannot derive/)
+        end
+
+        it "points a both-form PEM without a public key to from_pem_pair" do
+          expect { JWT::PQ::Key.from_pem(both_pem) }.to raise_error(JWT::PQ::KeyError, /from_pem_pair/)
+        end
+
+        it "loads a both-form PEM from its expanded key, checked against the public PEM" do
+          restored = JWT::PQ::Key.from_pem_pair(public_pem: key.to_pem, private_pem: both_pem)
+
+          expect(restored.seed).to be_nil
+          expect(restored.private_key).to eq(key.private_key)
+          expect(key.verify("m", restored.sign("m"))).to be true
+        end
+
+        it "rejects a both-form PEM whose public PEM belongs to another key" do
+          other = JWT::PQ::Key.generate(alg)
+
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: other.to_pem, private_pem: both_pem) }
+            .to raise_error(JWT::PQ::KeyMismatchError)
+        end
+
+        it "rejects a both-form PEM whose expanded key is corrupt" do
+          sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
+          corrupt = pem_of(build_doc(alg, builder.tlv(0x30, builder.tlv(0x04, key.seed) + builder.tlv(0x04, sk))))
+
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: key.to_pem, private_pem: corrupt) }
+            .to raise_error(JWT::PQ::KeyMismatchError)
+        end
+
+        it "rejects a private PEM given as the public one" do
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: seed_pem, private_pem: both_pem) }
+            .to raise_error(JWT::PQ::KeyError)
+        end
+
+        it "still loads the expandedKey form, and generates keys that round-trip through it" do
+          expect(JWT::PQ::Key.from_pem(seedless(key).private_to_pem).private_key).to eq(key.private_key)
+
+          fresh = JWT::PQ::Key.generate(alg)
+          expect(fresh.seed).to be_nil
+          expect(JWT::PQ::Key.from_pem(fresh.private_to_pem).public_key).to eq(fresh.public_key)
+        end
+      end
+
       context "with OpenSSL" do
         before { skip "the linked OpenSSL does not support ML-DSA" unless openssl_ml_dsa? }
 

@@ -461,10 +461,12 @@ module JWT
       # The loaded liboqs cannot expand the seed. The both form also
       # carries the expanded key, which is usable on its own.
       def self.from_pkcs8_without_seed_keygen(contents, public_key)
-        return from_expanded_key(contents.algorithm, public_key, contents.expanded_key) if contents.expanded_key && public_key
+        alg = contents.algorithm
+        return from_expanded_key(alg, public_key, contents.expanded_key) if contents.expanded_key && public_key
 
-        raise KeyError, "Cannot load this #{contents.algorithm} private PEM: it holds a seed, and the loaded " \
-                        "liboqs cannot derive keys from one (use the liboqs bundled with jwt-pq)"
+        reason = "it holds a seed, and the loaded liboqs cannot derive keys from one (use the liboqs bundled with jwt-pq)"
+        reason += ". Its expanded key can be used instead: pass the public key too, with from_pem_pair" if contents.expanded_key
+        raise KeyError, "Cannot load this #{alg} private PEM: #{reason}"
       end
 
       # @api private
@@ -479,6 +481,10 @@ module JWT
       # Build a Key from an expanded private key that was not derived
       # here. Check that it belongs to `public_key` by signing a probe
       # message and verifying it with `public_key`.
+      #
+      # A malformed expanded key (random, all-zero or bit-flipped bytes, in
+      # every parameter set) gives a probe signature that does not verify,
+      # in well under a millisecond: liboqs does not loop on it.
       def self.from_expanded_key(alg, public_key, private_key)
         key = new(algorithm: alg, public_key: public_key, private_key: private_key)
         probe = "jwt-pq private/public key consistency check"
