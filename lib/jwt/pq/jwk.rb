@@ -260,7 +260,10 @@ module JWT
       private_class_method :key_from_seed
 
       # The expanded key is not derived here, so check that it belongs to
-      # `pub` by signing a probe message and verifying it with `pub`.
+      # `pub` by signing a probe message and verifying it with `pub`. A
+      # malformed expanded key (random, all-zero or bit-flipped bytes, in
+      # every parameter set) gives a signature that does not verify, in
+      # well under a millisecond: liboqs does not loop on it.
       def self.key_from_expanded(alg, pub_bytes, priv_bytes)
         key = Key.new(algorithm: alg, public_key: pub_bytes, private_key: priv_bytes)
         probe = "jwt-pq JWK priv/pub consistency check"
@@ -268,6 +271,14 @@ module JWT
 
         key.destroy!
         raise KeyError, "JWK 'pub' does not match the expanded private key in 'priv'"
+      rescue SignatureError => e
+        key&.destroy!
+        raise KeyError, "Invalid #{alg} expanded private key in 'priv': #{e.message}"
+      rescue StandardError
+        # Not about the key material (a missing library, for one): let it
+        # through unchanged, without keeping the half-built key.
+        key&.destroy!
+        raise
       end
       private_class_method :key_from_expanded
 

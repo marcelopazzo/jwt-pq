@@ -355,6 +355,64 @@ RSpec.describe JWT::PQ::JWK do
         expect { 3.times { described_class.import(legacy) } }
           .to output(/\A[^\n]*deprecated[^\n]*\n\z/).to_stderr
       end
+
+      it "destroys the half-built key and reports a key that liboqs cannot sign with as KeyError" do
+        built = nil
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          built = original.call(**kwargs)
+          allow(built).to receive(:sign).and_raise(JWT::PQ::SignatureError, "Signing failed")
+          allow(built).to receive(:destroy!).and_call_original
+          built
+        end
+
+        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::KeyError, /Invalid ML-DSA-65 expanded/)
+        expect(built).to have_received(:destroy!)
+      end
+
+      it "lets an error that is not about the key through, after destroying the half-built key" do
+        built = nil
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          built = original.call(**kwargs)
+          allow(built).to receive(:sign).and_raise(JWT::PQ::LiboqsError, "boom")
+          allow(built).to receive(:destroy!).and_call_original
+          built
+        end
+
+        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::LiboqsError, "boom")
+        expect(built).to have_received(:destroy!)
+      end
+    end
+
+    JWT::PQ::MlDsa::ALGORITHMS.each_key do |alg|
+      context "with a pre-0.8.0 #{alg} priv" do
+        let(:alg_key) { JWT::PQ::Key.generate(alg.downcase.tr("-", "_").to_sym) }
+        let(:public_jwk) { described_class.new(alg_key).export }
+
+        before { described_class.instance_variable_set(:@expanded_priv_warned, true) }
+
+        def with_priv(bytes)
+          public_jwk.merge(priv: Base64.urlsafe_encode64(bytes, padding: false))
+        end
+
+        it "imports a key that signs tokens the original verifies" do
+          restored = described_class.import(with_priv(alg_key.private_key))
+          token = JWT.encode({ "sub" => "x" }, restored, alg)
+
+          expect(JWT.decode(token, alg_key, true, algorithms: [alg]).first).to eq("sub" => "x")
+        end
+
+        {
+          "random bytes" => ->(sk) { SecureRandom.random_bytes(sk.bytesize) },
+          "all zeros" => ->(sk) { ("\0" * sk.bytesize).b },
+          "a flipped bit in the secret vectors" => ->(sk) { sk.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) } },
+          "a flipped bit in tr" => ->(sk) { sk.dup.tap { |s| s.setbyte(70, s.getbyte(70) ^ 1) } }
+        }.each do |what, corrupt|
+          it "rejects an expanded key of #{what}" do
+            expect { described_class.import(with_priv(corrupt.call(alg_key.private_key))) }
+              .to raise_error(JWT::PQ::KeyError, /does not match the expanded private key/)
+          end
+        end
+      end
     end
   end
 
