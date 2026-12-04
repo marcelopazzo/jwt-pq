@@ -20,7 +20,7 @@ module JWT
       # @example A mixed JWKS for a migration
       #   set = JWT::JWK::Set.new([JWT::JWK.new(ml_dsa_key), JWT::JWK.new(rsa_key)])
       #   JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: set)
-      class AKP < ::JWT::JWK::KeyBase
+      class AKP < ::JWT::JWK::KeyBase # rubocop:disable Metrics/ClassLength
         KTY = "AKP"
         KTYS = [KTY, JWT::PQ::Key, self].freeze
 
@@ -40,6 +40,9 @@ module JWT
           params = { kid: params } if params.is_a?(String)
           params = params.transform_keys(&:to_sym)
 
+          # Serializes building the keys on first use, so concurrent callers
+          # all get the same Key (destroying one must not leave another).
+          @key_lock = Mutex.new
           key_params = extract_key_params(key)
           check_jwk_params!(key_params, params)
           super(options, freeze_public_members(key_params.merge(params)))
@@ -48,14 +51,17 @@ module JWT
         # @return [JWT::PQ::Key] the public key, built on first use.
         # @raise [JWT::JWKError] if `pub` is not a valid key for `alg`.
         def verify_key
-          @verify_key ||= build_key(include_private: false)
+          @verify_key || @key_lock.synchronize { @verify_key ||= build_key(include_private: false) }
         end
 
         # @return [JWT::PQ::Key, nil] the private key, built on first use,
         #   or nil for a public JWK.
         # @raise [JWT::JWKError] if `priv` is invalid or does not match `pub`.
         def signing_key
-          @signing_key ||= (build_key(include_private: true) if private?)
+          return @signing_key if @signing_key
+          return nil unless private?
+
+          @key_lock.synchronize { @signing_key ||= build_key(include_private: true) }
         end
 
         # Verify with this JWK. A malformed JWK cannot have signed anything:
@@ -66,6 +72,18 @@ module JWT
           super
         rescue ::JWT::JWKError
           false
+        end
+
+        # Sign with this JWK (ruby-jwt 3.2 and later sign through it). A JWK
+        # whose key material is malformed raises JWT::EncodeError, as any
+        # other signing failure does, rather than the JWKError (a
+        # DecodeError) that building its key raises.
+        #
+        # @raise [JWT::EncodeError]
+        def sign(**kwargs)
+          super
+        rescue ::JWT::JWKError => e
+          raise ::JWT::EncodeError, e.message
         end
 
         # The JWK members, as a frozen copy: change descriptive members with

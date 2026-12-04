@@ -166,6 +166,30 @@ RSpec.describe JWT::PQ::JWK::AKP do
       expect(JWT::JWK::Set.new([imported]).first.signing_key).to equal(built)
     end
 
+    it "builds one key per JWK when several threads ask for it at once", :seed_keygen do
+      allow(JWT::PQ::JWK).to receive(:import).and_wrap_original do |original, *args|
+        sleep(0.01) # widen the window in which unsynchronized callers would both build
+        original.call(*args)
+      end
+      private_jwk = JWT::JWK.import(roundtrip(JWT::JWK.new(key).export(include_private: true)))
+      public_jwk = JWT::JWK.import(roundtrip(JWT::JWK.new(key).export))
+
+      signing = Array.new(8) { Thread.new { private_jwk.signing_key } }.map(&:value)
+      verifying = Array.new(8) { Thread.new { public_jwk.verify_key } }.map(&:value)
+
+      expect(signing.uniq(&:object_id).size).to eq(1)
+      expect(verifying.uniq(&:object_id).size).to eq(1)
+    end
+
+    it "raises an encode error when ruby-jwt signs through a malformed private JWK" do
+      skip "ruby-jwt before 3.2 does not sign through the JWK" unless JWT::JWK::KeyBase.method_defined?(:sign)
+      bad = JWT::JWK.import({ "kty" => "AKP", "alg" => "ML-DSA-65", "pub" => "AAAA", "priv" => "A" * 43 })
+
+      expect { JWT.encode({}, bad, "ML-DSA-65") }.to raise_error(JWT::EncodeError)
+      token = JWT::Token.new(payload: {})
+      expect { token.sign!(key: bad, algorithm: "ML-DSA-65") }.to raise_error(JWT::EncodeError)
+    end
+
     it "reuses the keys of the JWK it re-wraps" do
       jwk = JWT::JWK.new(key)
       member = JWT::JWK::Set.new([jwk]).first
