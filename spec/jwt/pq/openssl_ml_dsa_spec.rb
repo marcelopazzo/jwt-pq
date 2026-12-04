@@ -16,6 +16,9 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
     end
 
     it "blames the library when it cannot generate an ML-DSA key" do
+      # As if the gem were new enough, so only the library is missing.
+      allow(OpenSSL::PKey).to receive(:respond_to?).and_call_original
+      allow(OpenSSL::PKey).to receive(:respond_to?).with(:new_raw_private_key).and_return(true)
       allow(OpenSSL::PKey).to receive(:generate_key).and_raise(OpenSSL::PKey::PKeyError, "unsupported algorithm")
 
       expect(probe).to include("has no ML-DSA", "OpenSSL 3.5 or later is needed")
@@ -28,8 +31,11 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
       expect(probe).to include("has no raw key support", 'gem "openssl", ">= 4.0"')
     end
 
-    context "with an OpenSSL library that has ML-DSA" do
-      before { skip "the OpenSSL here has no ML-DSA" if probe&.include?("has no ML-DSA") }
+    context "with an OpenSSL library that has ML-DSA and a gem with raw key methods" do
+      before do
+        skip "the openssl gem here has no raw key methods" unless OpenSSL::PKey.respond_to?(:new_raw_private_key)
+        skip "the OpenSSL here has no ML-DSA" if probe&.include?("has no ML-DSA")
+      end
 
       it "asks for a newer openssl gem when it cannot import raw ML-DSA keys" do
         allow(OpenSSL::PKey).to receive(:new_raw_private_key).and_raise(OpenSSL::PKey::PKeyError, "algorithm ML-DSA-44 not found")
