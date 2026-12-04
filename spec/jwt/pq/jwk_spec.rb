@@ -388,6 +388,7 @@ RSpec.describe JWT::PQ::JWK do
       end
 
       it "destroys the half-built key and reports a key that liboqs cannot sign with as KeyError" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # sign is stubbed below
         built = nil
         allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
           built = original.call(**kwargs)
@@ -401,6 +402,7 @@ RSpec.describe JWT::PQ::JWK do
       end
 
       it "lets an error that is not about the key through, after destroying the half-built key" do
+        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # sign is stubbed below
         built = nil
         allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
           built = original.call(**kwargs)
@@ -433,12 +435,15 @@ RSpec.describe JWT::PQ::JWK do
         end
 
         {
-          "random bytes" => ->(sk) { SecureRandom.random_bytes(sk.bytesize) },
-          "all zeros" => ->(sk) { ("\0" * sk.bytesize).b },
-          "a flipped bit in the secret vectors" => ->(sk) { sk.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) } },
-          "a flipped bit in tr" => ->(sk) { sk.dup.tap { |s| s.setbyte(70, s.getbyte(70) ^ 1) } }
-        }.each do |what, corrupt|
+          "random bytes" => [false, ->(sk) { SecureRandom.random_bytes(sk.bytesize) }],
+          "all zeros" => [false, ->(sk) { ("\0" * sk.bytesize).b }],
+          # These keep rho, so only the probe signature catches them.
+          "a flipped bit in the secret vectors" => [true, ->(sk) { sk.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) } }],
+          "a flipped bit in tr" => [true, ->(sk) { sk.dup.tap { |s| s.setbyte(70, s.getbyte(70) ^ 1) } }]
+        }.each do |what, (needs_probe, corrupt)|
           it "rejects an expanded key of #{what}" do
+            skip "the loaded liboqs does not cap its signing loop, so the probe does not run" if needs_probe && !JWT::PQ::LibOQS.bounded_signing?
+
             expect { described_class.import(with_priv(corrupt.call(alg_key.private_key))) }
               .to raise_error(JWT::PQ::KeyError, /does not match the expanded private key/)
           end
