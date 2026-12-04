@@ -26,7 +26,10 @@ Gem::Specification.new do |spec|
     "rubygems_mfa_required" => "true"
   }
 
-  spec.requirements = ["cmake >= 3.15 and a C compiler, unless Ruby is linked against OpenSSL >= 3.5"]
+  spec.requirements = [
+    "C compiler (gcc or clang)",
+    "cmake >= 3.15, unless Ruby is linked against OpenSSL >= 3.5 and loads the openssl gem >= 4.0"
+  ]
 
   spec.post_install_message = <<~MSG
     jwt-pq compiles liboqs from source during installation when cmake is
