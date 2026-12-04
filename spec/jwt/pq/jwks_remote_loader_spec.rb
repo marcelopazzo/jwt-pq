@@ -3,6 +3,7 @@
 require "json"
 require "net/http"
 require "openssl"
+require "timeout"
 
 RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
   let(:url) { "https://issuer.example/.well-known/jwks.json" }
@@ -401,13 +402,38 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
     end
 
     it "leaves out a malformed classical member and still verifies the ML-DSA ones" do
+      rsa_n = rsa.export.transform_keys(&:to_s)
+      mistyped = [rsa_n.merge("n" => 5, "kid" => "n-number"), rsa_n.except("e").merge("kid" => "no-e")]
       broken_rsa = rsa.export.transform_keys(&:to_s).merge("n" => "!!not base64!!", "kid" => "broken-rsa")
       broken_ec = ec.export.transform_keys(&:to_s).merge("crv" => "P-999", "kid" => "broken-ec")
       bad_point = ec.export.transform_keys(&:to_s).merge("x" => Base64.urlsafe_encode64("\x01" * 32), "kid" => "bad-point")
-      publish(broken_rsa, broken_ec, bad_point, akp(key))
+      publish(broken_rsa, broken_ec, bad_point, *mistyped, akp(key))
 
       expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
       expect(decode(token(key), jwks).first).to eq("sub" => "user")
+    end
+
+    it "ignores a kid_generator member" do
+      publish(akp(key).except("kid").merge("kid_generator" => "Kernel"),
+              rsa.export.transform_keys(&:to_s).except("kid").merge("kid_generator" => "Kernel"))
+      expect(jwks.call.keys.map(&:class)).to eq([JWT::PQ::JWK::AKP, JWT::JWK::RSA])
+      expect(decode(token(key), jwks).first).to eq("sub" => "user")
+    end
+
+    it "lets a caller's deadline through while it builds a member" do
+      publish(rsa.export, akp(key))
+      allow(JWT::JWK::RSA).to receive(:new).and_raise(Timeout::Error)
+      expect { jwks.call }.to raise_error(Timeout::Error)
+    end
+
+    it "keeps the cached set when a new document has an AKP member ruby-jwt rejects" do
+      decode(token(key), jwks)
+      publish(akp(key), akp(rotated))
+      allow(JWT::PQ::JWK::AKP).to receive(:new).and_raise(JWT::JWKError, "rejected")
+      advance(30)
+
+      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
+      expect(endpoint[:requests].size).to eq(2)
     end
 
     it "raises on a malformed AKP member, as JWKSet.import does" do

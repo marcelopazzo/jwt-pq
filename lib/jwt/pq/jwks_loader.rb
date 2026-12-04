@@ -90,10 +90,11 @@ module JWT
         # `attempted_at` is nil while the endpoint is healthy. It is set
         # when a refresh fails and the stale set is served, moved forward
         # by each later attempt, and cleared when a refresh succeeds.
-        # `document_keys` is the document's `keys` array, kept for
-        # {JWKSet.loader}, and `jwk_keys` the ruby-jwt JWKs built from it
+        # `jwk_keys` holds the document's members as ruby-jwt JWKs, for
+        # {JWKSet.loader}. They are built with the JWKSet, so a document
+        # whose members break the build counts as a failed refresh
         # on first use.
-        CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at, :document_keys, :jwk_keys)
+        CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at, :jwk_keys)
         private_constant :CacheEntry
 
         # @return [Loader] a process-global loader whose cache is shared
@@ -215,7 +216,7 @@ module JWT
           check_interval!(min_refresh_interval)
 
           entry = fetch_entry(url, strict ? :akp : false, invalidate ? min_refresh_interval : nil, **fetch_defaults(options))
-          built_jwk_keys(entry)
+          entry.jwk_keys
         end
 
         # Check options as {#jwk_keys} would, without a request.
@@ -385,15 +386,15 @@ module JWT
             revalidated(key, existing, cache_ttl) ||
               refresh(key, uri, nil, cache_ttl, timeout, open_timeout, max_body_bytes)
           else
-            jwks, members = import_document(result[:body], key.last)
-            entry = CacheEntry.new(jwks, result[:etag], now, nil, members, nil)
+            jwks, jwk_keys = import_document(result[:body], key.last)
+            entry = CacheEntry.new(jwks, result[:etag], now, nil, jwk_keys)
             @mutex.synchronize { @cache[key] = entry }
             entry
           end
         end
 
-        # Parse a fetched body into the JWKSet and the document's
-        # members. A remote JWKS holds public keys: any priv is ignored.
+        # Parse a fetched body into the JWKSet and the ruby-jwt JWKs. A
+        # remote JWKS holds public keys: any priv is ignored.
         def import_document(body, mode)
           document = begin
             ::JSON.parse(body)
@@ -404,19 +405,19 @@ module JWT
           # JWKSet.import has checked that `keys` is an Array.
           members = document["keys"]
           members.each { |member| reject_unsupported_akp!(member) } if mode == :akp
-          [jwks, public_members(members)]
+          [jwks, public_members(members).filter_map { |member| build_jwk(member) }.freeze]
         end
 
-        # The members kept for {#jwk_keys}, without key material that
-        # must not be held: private members are removed, and objects
-        # other than JWKs and symmetric (`oct`) members are left out (a
-        # symmetric secret in a published document is never a
-        # verification key, and would let anyone who reads it forge an
-        # HMAC token).
+        # The members to build JWKs from: private members and
+        # `kid_generator` (a Ruby option ruby-jwt also reads from a JWK
+        # hash) are removed, and objects other than JWKs and symmetric
+        # (`oct`) members are left out (a symmetric secret in a published
+        # document is never a verification key, and would let anyone who
+        # reads it forge an HMAC token).
         def public_members(members)
           members.filter_map do |member|
-            member.except(*PRIVATE_MEMBERS).freeze if member.is_a?(Hash) && member["kty"] != "oct"
-          end.freeze
+            member.except(*PRIVATE_MEMBERS, "kid_generator") if member.is_a?(Hash) && member["kty"] != "oct"
+          end
         end
 
         # In :akp mode an AKP member jwt-pq cannot import raises, as
@@ -425,15 +426,6 @@ module JWT
           return unless member.is_a?(Hash) && member["kty"] == JWK::KTY && !JWK.recognized?(member)
 
           JWK.import(member)
-        end
-
-        # The ruby-jwt JWKs for an entry, built once and shared by every
-        # caller that gets the entry.
-        def built_jwk_keys(entry)
-          return entry.jwk_keys if entry.jwk_keys
-
-          built = entry.document_keys.filter_map { |member| build_jwk(member) }.freeze
-          @mutex.synchronize { entry.jwk_keys ||= built }
         end
 
         # A member from {#public_members} as a ruby-jwt JWK, or nil when
@@ -446,14 +438,26 @@ module JWT
         #   A broken classical key must not stop ML-DSA verification.
         #
         # `AKP` members were checked by JWKSet.import, so they are built
-        # as they are; their key is made on first use.
+        # as they are; their key is made on first use. One that ruby-jwt
+        # still rejects fails the refresh as a malformed document would.
         def build_jwk(member)
-          if member["kty"] == JWK::KTY
-            ::JWT::JWK.new(member) if JWK.recognized?(member)
-          else
-            classical_jwk(member)
+          return classical_jwk(member) unless member["kty"] == JWK::KTY
+          return nil unless JWK.recognized?(member)
+
+          begin
+            ::JWT::JWK.new(member)
+          rescue ::JWT::JWKError => e
+            raise KeyError, "Invalid AKP member in JWKS: #{e.message}"
           end
         end
+
+        # What ruby-jwt and the libraries under it raise for a member
+        # they do not support or cannot decode: a missing or mistyped
+        # field surfaces as NoMethodError or TypeError. A caller's
+        # deadline (Timeout::Error) or a local failure is not in the
+        # list, so it propagates.
+        MEMBER_ERRORS = [::JWT::DecodeError, ArgumentError, TypeError, NoMethodError, OpenSSL::OpenSSLError].freeze
+        private_constant :MEMBER_ERRORS
 
         def classical_jwk(member)
           jwk = ::JWT::JWK.new(member)
@@ -461,7 +465,7 @@ module JWT
           # out here instead of failing every token that names its kid.
           jwk.verify_key
           jwk
-        rescue StandardError
+        rescue *MEMBER_ERRORS
           nil
         end
 
@@ -483,7 +487,7 @@ module JWT
             # a refresh of the old entry that is still in flight and then
             # fails must see that the entry was replaced by a success,
             # and not mark it as failing.
-            @cache[key] = CacheEntry.new(existing.jwks, existing.etag, now, nil, existing.document_keys, existing.jwk_keys)
+            @cache[key] = CacheEntry.new(existing.jwks, existing.etag, now, nil, existing.jwk_keys)
           end
         end
 
