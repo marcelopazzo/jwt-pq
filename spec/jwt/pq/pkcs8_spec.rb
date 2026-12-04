@@ -177,6 +177,9 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         end
 
         it "rejects a both-form PEM whose expanded key is corrupt" do
+          # The flipped bit keeps rho, so only the probe signature catches it.
+          skip "the loaded liboqs does not cap its signing loop" unless JWT::PQ::LibOQS.bounded_signing?
+
           sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
           corrupt = pem_of(build_doc(alg, builder.tlv(0x30, builder.tlv(0x04, key.seed) + builder.tlv(0x04, sk))))
 
@@ -324,6 +327,7 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
     end
 
     it "lets errors that are not about the key material through" do
+      allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # verify is stubbed below
       allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, *args|
         original.call(*args).tap { |m| allow(m).to receive(:verify).and_raise(JWT::PQ::LiboqsError, "boom") }
       end
