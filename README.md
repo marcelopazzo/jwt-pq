@@ -489,7 +489,7 @@ on both: a key made on one works on the other.
 |---|---|---|
 | Needs | CMake at install, to build the bundled liboqs | Ruby linked against OpenSSL 3.5+, and the `openssl` gem 4.0+ |
 | Used when | liboqs loads (bundled, system, or `OQS_LIB`) | liboqs is not available, or `JWT_PQ_BACKEND=openssl` |
-| Signing | about 3.5x to 4x faster | |
+| Signing | about 3.5x to 4x faster ([measured](#performance-by-backend)) | |
 | Verifying | about 1.7x faster | |
 | `destroy!` | zeroes the private key at once | drops the key; OpenSSL clears it when it is garbage-collected |
 
@@ -531,8 +531,10 @@ OpenSSL.
 | ML-DSA-65 | 12,716 ops/s | 3,125 ops/s | 23,321 ops/s | 13,676 ops/s |
 | ML-DSA-87 | 9,264 ops/s | 2,645 ops/s | 14,632 ops/s | 8,946 ops/s |
 
-Rerun on your hardware with `JWT_PQ_BACKEND=openssl bundle exec ruby bench/sign_throughput.rb` (and
-`bench/verify_throughput.rb`); each prints the backend it measured.
+This machine is much faster than the one behind the table in [Performance](#performance), so compare the
+two backends within this table, not these numbers with those. Rerun on your hardware with
+`JWT_PQ_BACKEND=openssl bundle exec ruby bench/sign_throughput.rb` (and `bench/verify_throughput.rb`); each
+prints the backend it measured.
 
 ## Specification tracking
 
