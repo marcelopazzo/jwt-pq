@@ -161,7 +161,9 @@ module JWT
 
         attach_function function, %i[pointer pointer pointer], :int
         [algorithm, SeedKeypairSelfTest.pass?(self, algorithm, function)]
-      rescue FFI::NotFoundError
+      rescue StandardError
+        # Not exported (FFI::NotFoundError), or the self-test itself failed:
+        # leave the function unused rather than fail to load the library.
         [algorithm, false]
       end.freeze
 
@@ -172,7 +174,8 @@ module JWT
       end
 
       # The name of the attached seeded key-generation function for
-      # `algorithm`, or nil when the loaded liboqs does not export it.
+      # `algorithm`, or nil when it is not used: the loaded liboqs is not a
+      # checked version, does not export it, or failed the self-test.
       def self.seed_keypair_function(algorithm)
         SEED_KEYPAIR_FUNCTIONS[algorithm] if @seed_keypair_available[algorithm]
       end

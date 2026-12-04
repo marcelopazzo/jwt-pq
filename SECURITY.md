@@ -52,8 +52,9 @@ Users running with `--use-system-libraries` are responsible for upgrading the sy
 
 - ML-DSA operations (keygen, sign, verify) are delegated to liboqs in C. jwt-pq does not reimplement the algorithm.
 - Private key material is wiped via `#destroy!` on `JWT::PQ::Key` / `JWT::PQ::HybridKey`, and during PEM import via `PqcAsn1::SecureBuffer`.
-- Wiping is best effort, as it must be in Ruby. jwt-pq overwrites in place the private key and seed buffers it owns (on `destroy!` and when a key is garbage-collected), and the intermediate copies it makes while importing or exporting. It cannot reach:
+- Wiping is best effort, as it must be in Ruby. `destroy!` overwrites in place the private key and seed a key holds. A key that is garbage-collected without `destroy!` has its native secret-key buffer and its seed cleared by finalizers, but not the Ruby String that `private_key` returns: call `destroy!`. jwt-pq cannot reach:
   - copies the application holds, such as a JWK Hash, its JSON, a PEM String or a value returned by `Key#seed`;
+  - intermediate copies made by Ruby's standard library, such as the Base64 decoding of a JWK's `priv`;
   - frozen Strings, which cannot be overwritten (they are dropped unwiped);
   - copies the Ruby VM makes on its own: a short String stored inside its object slot can be moved by `GC.compact`, and the old slot is not cleared;
   - memory the OS writes to swap or to a core dump.
