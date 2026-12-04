@@ -464,6 +464,16 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       expect(decode(token(key), jwks).first).to eq("sub" => "user")
     end
 
+    it "gives an AKP member without kid its RFC 7638 thumbprint" do
+      publish(akp(key).except("kid"))
+      expect(decode(token(key), jwks).first).to eq("sub" => "user")
+    end
+
+    it "gives a classical member without kid ruby-jwt's default kid, not its thumbprint" do
+      publish(rsa.export.transform_keys(&:to_s).except("kid"))
+      expect(jwks.call.keys.first[:kid]).not_to eq(JWT::JWK::Thumbprint.new(rsa).to_s)
+    end
+
     it "does not match the RFC 9278 thumbprint URI form of a kid" do
       expect { decode(token(key, kid: key.jwk_thumbprint_uri), jwks) }
         .to raise_error(JWT::DecodeError, /Could not find public key/)
