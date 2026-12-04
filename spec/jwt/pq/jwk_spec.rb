@@ -344,11 +344,23 @@ RSpec.describe JWT::PQ::JWK do
         expect(key.verify("m", restored.sign("m"))).to be true
       end
 
-      it "rejects one whose pub belongs to another key" do
+      it "rejects one whose pub belongs to another key, without signing with it" do
         other = JWT::PQ::Key.generate(:ml_dsa_65)
         mixed = legacy.merge(pub: Base64.urlsafe_encode64(other.public_key, padding: false))
+        signed = false
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap { |k| allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) }) }
+        end
 
         expect { described_class.import(mixed) }.to raise_error(JWT::PQ::KeyError, /does not match/)
+        expect(signed).to be false
+      end
+
+      it "signs to check a key whose rho matches pub but whose secret part does not" do
+        sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
+        crafted = legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false))
+
+        expect { described_class.import(crafted) }.to raise_error(JWT::PQ::KeyError, /does not match/)
       end
 
       it "warns once per process" do
