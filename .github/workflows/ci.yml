@@ -89,7 +89,8 @@ jobs:
         run: bundle exec rake compile
 
       - name: Show resolved ruby-jwt
-        run: bundle exec ruby -e 'require "jwt"; puts "ruby-jwt #{JWT.gem_version}"'
+        run: |
+          bundle exec ruby -e 'require "jwt"; puts "ruby-jwt #{JWT.gem_version}"'
 
       - name: Run tests
         run: bundle exec rspec
