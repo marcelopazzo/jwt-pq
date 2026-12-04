@@ -487,7 +487,9 @@ module JWT
       # catches the rest, but only with a liboqs that caps its signing
       # loop ({LibOQS.bounded_signing?}): with an older one, a crafted key
       # whose rho matches could keep the probe signing forever, so the
-      # check stops at rho there (see SECURITY.md).
+      # check stops at rho there. Signing with such a key later can still
+      # loop: private keys must come from a trusted source (see
+      # SECURITY.md).
       def self.from_expanded_key(alg, public_key, private_key)
         key = new(algorithm: alg, public_key: public_key, private_key: private_key)
         raise KeyMismatchError, "The public key does not match the expanded private key" unless OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
