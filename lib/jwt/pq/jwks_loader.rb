@@ -340,14 +340,19 @@ module JWT
           end
         end
 
+        # Import modes, the second half of a cache key.
+        MODES = [false, true, :akp].freeze
+        private_constant :MODES
+
         # Inside the mutex. The rate limit is kept per URL, across the
-        # `strict` modes, and counts any fetch or revalidation of this
-        # entry as well as forced attempts.
+        # import modes: it counts every fetch, revalidation and attempt
+        # of any entry for the URL, as well as forced attempts.
         def fresh_or_forced(key, entry, force_interval)
           return [entry, :fresh] unless force_interval
 
           url = key.first
-          last = [entry.fetched_at, entry.attempted_at, @forced_at[url]].compact.max
+          entries = MODES.filter_map { |mode| @cache[[url, mode]] }
+          last = [*entries.flat_map { |e| [e.fetched_at, e.attempted_at] }, @forced_at[url]].compact.max
           return [entry, :fresh] if (now - last) < force_interval
 
           @forced_at[url] = now

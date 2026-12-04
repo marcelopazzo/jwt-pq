@@ -227,6 +227,16 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       expect(endpoint[:requests].size).to eq(3)
     end
 
+    it "counts a fetch of the URL in another mode against the interval" do
+      decode(token(key), jwks)
+      advance(30)
+      JWT::PQ::JWKSet.fetch(url, strict: true)
+      advance(1)
+
+      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError)
+      expect(endpoint[:requests].size).to eq(2)
+    end
+
     it "leaves the cached set usable when a forced refetch fails" do
       on_stale = []
       jwks = JWT::PQ::JWKSet.loader(url, stale_if_error: 600, on_stale: ->(*args) { on_stale << args })
