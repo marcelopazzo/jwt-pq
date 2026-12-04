@@ -335,6 +335,14 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
       expect { JWT::PQ::Key.from_pem(seedless(key).private_to_pem) }.to raise_error(JWT::PQ::LiboqsError, "boom")
     end
 
+    it "rejects many BEGIN markers without an END in linear time" do
+      hostile = "#{"-----BEGIN PRIVATE KEY-----a" * 50_000}\n"
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+      expect { JWT::PQ::Key.from_pem(hostile) }.to raise_error(JWT::PQ::KeyError, /no complete PRIVATE KEY block/)
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+    end
+
     it "rejects invalid base64 in the PEM" do
       expect { JWT::PQ::Key.from_pem("-----BEGIN PRIVATE KEY-----\n!!!!\n-----END PRIVATE KEY-----\n") }
         .to raise_error(JWT::PQ::KeyError, /Invalid private key PEM/)

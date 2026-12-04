@@ -37,7 +37,7 @@ module JWT
 
       SEED_TAG = 0x80
       PEM_BEGIN = "-----BEGIN PRIVATE KEY-----"
-      PEM_BLOCK = /-----BEGIN PRIVATE KEY-----(.*?)-----END PRIVATE KEY-----/mn
+      PEM_END = "-----END PRIVATE KEY-----"
       OCTET_STRING = 0x04
       SEQUENCE = 0x30
 
@@ -75,7 +75,7 @@ module JWT
       # String the caller wipes. (pqc_asn1's PEM.decode returns a frozen
       # String, which cannot be wiped.)
       def decode_pem(pem)
-        body = pem.b[PEM_BLOCK, 1]
+        body = pem_body(pem.b)
         raise KeyError, "Invalid private key PEM: no complete PRIVATE KEY block" unless body
 
         base64 = body.delete(" \t\r\n")
@@ -85,6 +85,18 @@ module JWT
       ensure
         wipe(body)
         wipe(base64)
+      end
+
+      # The text between the first BEGIN marker and the END marker after
+      # it, found with String#index, which is linear in the input on any
+      # regex engine. (CodeQL flags the lazy regex this replaces as
+      # polynomial on many BEGIN markers without an END; Ruby 3.2+ memoizes
+      # it, but indexes make that moot.)
+      def pem_body(pem)
+        start = pem.index(PEM_BEGIN) or return nil
+        from = start + PEM_BEGIN.bytesize
+        finish = pem.index(PEM_END, from) or return nil
+        pem.byteslice(from, finish - from)
       end
 
       # Parse a PKCS#8 DER document holding an ML-DSA private key.
