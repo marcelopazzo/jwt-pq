@@ -157,10 +157,12 @@ with OpenSSL 3.5 and later in both directions:
   writes `both`), checks that the parts of the key agree, and needs
   `from_pem_pair` only for an `expandedKey` PEM without a public key.
 
-Loading a PEM that holds only a seed needs the liboqs bundled with
-jwt-pq. With a system or `OQS_LIB` liboqs, such a PEM does not load;
-OpenSSL's `both` form loads there through `from_pem_pair`, which supplies
-the public key to check the expanded key against.
+Loading a PEM that holds only a seed needs seeded key generation for its
+parameter set (see [Keys from a seed](#keys-from-a-seed); the bundled
+liboqs always has it, and `JWT::PQ.seed_keygen_available?` tells). Without
+it such a PEM does not load, and OpenSSL's `both` form loads through
+`from_pem_pair`, which supplies the public key to check the expanded key
+against.
 
 Private PEMs written by jwt-pq before 0.8.0 still load, with a one-time
 deprecation warning. Re-export them with `private_to_pem` to get the

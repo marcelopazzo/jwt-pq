@@ -479,14 +479,18 @@ module JWT
       # @api private
       #
       # Build a Key from an expanded private key that was not derived
-      # here. Check that it belongs to `public_key` by signing a probe
-      # message and verifying it with `public_key`.
-      #
-      # A malformed expanded key (random, all-zero or bit-flipped bytes, in
-      # every parameter set) gives a probe signature that does not verify,
-      # in well under a millisecond: liboqs does not loop on it.
+      # here, and check that it belongs to `public_key`. First without
+      # signing: an expanded ML-DSA key starts with rho, the first 32
+      # bytes of its public key (FIPS 204 Algorithms 22 and 24), which
+      # rejects random bytes and the key of another public key. Then by
+      # signing a probe message and verifying it with `public_key`, which
+      # catches the rest. liboqs bounds its signing loop (mldsa-native's
+      # MLD_CONFIG_MAX_SIGNING_ATTEMPTS) and reports exhaustion as an
+      # error, so signing with a crafted key always ends.
       def self.from_expanded_key(alg, public_key, private_key)
         key = new(algorithm: alg, public_key: public_key, private_key: private_key)
+        raise KeyMismatchError, "The public key does not match the expanded private key" unless OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+
         probe = "jwt-pq private/public key consistency check"
         return key if MlDsa.new(alg).verify(probe, key.sign(probe), public_key)
 
