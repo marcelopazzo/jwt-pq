@@ -477,33 +477,50 @@ module JWT
       #
       # Build a Key from an expanded private key that was not derived
       # here, and check that it belongs to `public_key`. First without
-      # signing: an expanded ML-DSA key starts with rho, the first 32
+      # the backend: an expanded ML-DSA key starts with rho, the first 32
       # bytes of its public key (FIPS 204 Algorithms 22 and 24), which
-      # rejects random bytes and the key of another public key. Then by
-      # signing a probe message and verifying it with `public_key`, which
-      # catches the rest, but only with a liboqs that caps its signing
-      # loop ({LibOQS.bounded_signing?}): with an older one, a crafted key
-      # whose rho matches could keep the probe signing forever, so the
-      # check stops at rho there. Signing with such a key later can still
-      # loop: private keys must come from a trusted source (see
-      # SECURITY.md).
+      # rejects random bytes and the key of another public key. Then with
+      # the backend's check, which catches the rest:
+      #
+      # - OpenSSL validates the expanded key on import and derives its
+      #   public key, which is compared in full.
+      # - liboqs signs a probe message and verifies it with `public_key`,
+      #   but only when it caps its signing loop
+      #   ({LibOQS.bounded_signing?}). With an older liboqs, a crafted key
+      #   whose rho matches could keep the probe signing forever, so the
+      #   check stops at rho, and signing with such a key later can still
+      #   loop: private keys must come from a trusted source (see
+      #   SECURITY.md).
       def self.from_expanded_key(alg, public_key, private_key)
-        key = new(algorithm: alg, public_key: public_key, private_key: private_key)
-        raise KeyMismatchError, "The public key does not match the expanded private key" unless OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+        check_sizes!(alg, public_key, private_key)
+        rho_matches = OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+        # check_expanded_key returns nil when the backend cannot check
+        # safely, which leaves rho as the only check.
+        consistent = rho_matches && Backend.ml_dsa(alg).check_expanded_key(public_key, private_key) != false
+        raise KeyMismatchError, "The public key does not match the expanded private key" unless consistent
 
-        return key unless LibOQS.bounded_signing?
-
-        probe = "jwt-pq private/public key consistency check"
-        return key if Backend.ml_dsa(alg).verify(probe, key.sign(probe), public_key)
-
-        raise KeyMismatchError, "The public key does not match the expanded private key"
-      rescue StandardError => e
-        key&.destroy!
+        new(algorithm: alg, public_key: public_key, private_key: private_key)
+      rescue SignatureError => e
         # A probe that liboqs refuses to sign means bad key material; any
         # other error (a missing library, for one) is not about the key.
-        raise unless e.is_a?(SignatureError)
-
         raise KeyError, "Invalid #{alg} expanded private key: #{e.message}"
+      end
+
+      # @api private
+      #
+      # Raise KeyError unless the keys have the sizes of `algorithm`.
+      def self.check_sizes!(algorithm, public_key, private_key)
+        sizes = MlDsa::ALGORITHMS.fetch(algorithm)
+        if public_key.bytesize != sizes[:public_key]
+          raise KeyError,
+                "Invalid public key size for #{algorithm}: " \
+                "expected #{sizes[:public_key]}, got #{public_key.bytesize}"
+        end
+        return if private_key.nil? || private_key.bytesize == sizes[:secret_key]
+
+        raise KeyError,
+              "Invalid private key size for #{algorithm}: " \
+              "expected #{sizes[:secret_key]}, got #{private_key.bytesize}"
       end
 
       # @api private
@@ -594,21 +611,7 @@ module JWT
       end
 
       def validate!
-        expected_pk = @ml_dsa.public_key_size
-        if @public_key.bytesize != expected_pk
-          raise KeyError,
-                "Invalid public key size for #{@algorithm}: " \
-                "expected #{expected_pk}, got #{@public_key.bytesize}"
-        end
-
-        return unless @private_key
-
-        expected_sk = @ml_dsa.secret_key_size
-        return if @private_key.bytesize == expected_sk
-
-        raise KeyError,
-              "Invalid private key size for #{@algorithm}: " \
-              "expected #{expected_sk}, got #{@private_key.bytesize}"
+        self.class.check_sizes!(@algorithm, @public_key, @private_key)
       end
     end
   end

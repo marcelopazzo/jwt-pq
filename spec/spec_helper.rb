@@ -38,6 +38,36 @@ RSpec.configure do |config|
   config.before(:each, :openssl) { skip "OpenSSL backend only" unless JWT_PQ_BACKEND == :openssl }
 end
 
+# Helpers for the per-algorithm backend instances that Key builds through
+# JWT::PQ::Backend.ml_dsa, on either backend.
+module BackendHelpers
+  # Record calls to `method` on every backend instance built from now on.
+  # Returns a lambda telling whether it was called.
+  def watch_backend(method)
+    called = false
+    allow(JWT::PQ::Backend).to receive(:ml_dsa).and_wrap_original do |original, *args|
+      original.call(*args).tap do |m|
+        allow(m).to(receive(method).and_wrap_original { |orig, *a| (called = true) && orig.call(*a) })
+      end
+    end
+    -> { called }
+  end
+
+  # Replace `method` on every backend instance built from now on.
+  def stub_backend(method, &block)
+    allow(JWT::PQ::Backend).to receive(:ml_dsa).and_wrap_original do |original, *args|
+      original.call(*args).tap { |m| allow(m).to receive(method, &block) }
+    end
+  end
+
+  # liboqs older than 0.16.0 has no cap on its signing loop, so jwt-pq
+  # checks an imported expanded key by rho only. OpenSSL always checks it.
+  def liboqs_without_signing_cap?
+    JWT_PQ_BACKEND == :liboqs && !JWT::PQ::LibOQS.bounded_signing?
+  end
+end
+RSpec.configure { |config| config.include BackendHelpers }
+
 # Seeded key generation needs the liboqs bundled with jwt-pq. Examples
 # tagged :seed_keygen are skipped with a system or OQS_LIB library that
 # does not provide it, but never with the bundled one: there a missing

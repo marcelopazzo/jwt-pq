@@ -46,9 +46,10 @@ module JWT
       false
     end
 
-    # Whether the loaded liboqs can derive ML-DSA keys from a 32-byte seed.
+    # Whether the active backend can derive ML-DSA keys from a 32-byte
+    # seed. Always true with the OpenSSL backend.
     #
-    # Seeded key generation needs an internal liboqs function, which jwt-pq
+    # On liboqs, seeded key generation needs an internal function, which jwt-pq
     # uses only with a liboqs version it has checked (the one it bundles)
     # and only after a known-answer self-test passes when the library
     # loads. A system or `OQS_LIB` library of that version that exports the

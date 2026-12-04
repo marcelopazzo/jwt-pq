@@ -21,19 +21,67 @@ module JWT
     #   there is no seed getter. jwt-pq keeps the seed itself (as it does
     #   on liboqs), so neither gap matters.
     # - `PKey#oid` raises for ML-DSA, so the algorithm is tracked here.
+    #
+    # Two things must be new enough: the OpenSSL library (3.5 or later,
+    # for ML-DSA) and Ruby's `openssl` gem (4.0 or later: the 3.3 gem that
+    # ships with Ruby 3.4 generates ML-DSA keys but cannot import raw
+    # ones, and older gems lack the raw key methods).
     class OpenSSLMlDsa
-      # Probing support by trying it, not by version: LibreSSL, and
-      # OpenSSL builds without the default provider, report misleading
-      # versions.
-      def self.supported?
-        return @supported if defined?(@supported)
+      # The `openssl` gem release that imports raw ML-DSA keys.
+      MIN_GEM_VERSION = "4.0"
 
-        @supported = OpenSSL::PKey.respond_to?(:new_raw_private_key) &&
-                     OpenSSL::PKey.respond_to?(:generate_key) &&
-                     !OpenSSL::PKey.generate_key("ML-DSA-44").nil?
-      rescue OpenSSL::PKey::PKeyError, NotImplementedError, ArgumentError
-        @supported = false
+      # Whether this process can use the backend.
+      def self.supported?
+        unsupported_reason.nil?
       end
+
+      # Why the backend cannot be used, or nil when it can. Found by
+      # trying a whole round trip (generate, export and import raw keys,
+      # sign, verify), not by version numbers: LibreSSL, and OpenSSL builds
+      # without the default provider, report misleading versions.
+      #
+      # @return [String, nil]
+      def self.unsupported_reason
+        return @unsupported_reason if defined?(@unsupported_reason)
+
+        @unsupported_reason = probe
+      end
+
+      def self.probe
+        pkey = generate_probe_key
+        return pkey if pkey.is_a?(String)
+
+        round_trip(pkey)
+      end
+      private_class_method :probe
+
+      def self.generate_probe_key
+        return old_gem_reason("has no raw key support") unless OpenSSL::PKey.respond_to?(:generate_key) && OpenSSL::PKey.respond_to?(:new_raw_private_key)
+
+        OpenSSL::PKey.generate_key("ML-DSA-44")
+      rescue OpenSSL::PKey::PKeyError, NotImplementedError, ArgumentError
+        "the OpenSSL library Ruby is linked against (#{library_version}) has no ML-DSA; OpenSSL 3.5 or later is needed"
+      end
+      private_class_method :generate_probe_key
+
+      def self.round_trip(pkey)
+        return old_gem_reason("cannot export raw keys") unless pkey.respond_to?(:raw_public_key)
+
+        public_key = OpenSSL::PKey.new_raw_public_key("ML-DSA-44", pkey.raw_public_key)
+        private_key = OpenSSL::PKey.new_raw_private_key("ML-DSA-44", pkey.raw_private_key)
+        return nil if public_key.verify(nil, private_key.sign(nil, "jwt-pq"), "jwt-pq")
+
+        "OpenSSL #{library_version} signed an ML-DSA probe that did not verify"
+      rescue OpenSSL::PKey::PKeyError, NotImplementedError, ArgumentError
+        old_gem_reason("cannot import raw ML-DSA keys")
+      end
+      private_class_method :round_trip
+
+      def self.old_gem_reason(problem)
+        "Ruby's openssl gem #{OpenSSL::VERSION} #{problem} (the OpenSSL library is #{library_version}); " \
+          "add gem \"openssl\", \">= #{MIN_GEM_VERSION}\" to your Gemfile"
+      end
+      private_class_method :old_gem_reason
 
       def self.library_version
         OpenSSL::OPENSSL_LIBRARY_VERSION
@@ -77,13 +125,28 @@ module JWT
       # Returns [public_key_bytes, secret_key_bytes]
       def keypair_from_seed(seed)
         validate_seed!(seed)
-        der = PKCS8.build(@algorithm, seed: seed)
+        binary_seed = seed.b
+        der = PKCS8.build(@algorithm, seed: binary_seed)
         pkey = OpenSSL::PKey.read(der)
         [pkey.raw_public_key, pkey.raw_private_key]
       rescue OpenSSL::PKey::PKeyError => e
         raise BackendError, "Key derivation from seed failed for #{@algorithm}: #{e.message}"
       ensure
+        PKCS8.wipe(binary_seed)
         PKCS8.wipe(der)
+      end
+
+      # Whether the expanded `private_key` belongs to `public_key`.
+      # OpenSSL checks the expanded key's internal consistency when it
+      # imports it, and derives the public key from it, so this is a full
+      # comparison without signing.
+      #
+      # @return [Boolean]
+      def check_expanded_key(public_key, private_key)
+        derived = OpenSSL::PKey.new_raw_private_key(@algorithm, private_key).raw_public_key
+        derived.bytesize == public_key.bytesize && OpenSSL.fixed_length_secure_compare(derived, public_key)
+      rescue OpenSSL::PKey::PKeyError
+        false
       end
 
       def sign(message, secret_key)

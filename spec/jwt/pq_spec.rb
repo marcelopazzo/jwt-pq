@@ -9,7 +9,7 @@ RSpec.describe JWT::PQ do
     end
 
     it "is false when the loaded liboqs cannot derive keys from a seed for that parameter set" do
-      allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, alg|
+      allow(JWT::PQ::Backend).to receive(:ml_dsa).and_wrap_original do |original, alg|
         original.call(alg).tap { |m| allow(m).to receive(:seed_keypair_available?).and_return(alg != "ML-DSA-44") }
       end
 

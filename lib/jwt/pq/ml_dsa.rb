@@ -131,6 +131,23 @@ module JWT
         sk&.clear
       end
 
+      # Message signed and verified to check an expanded private key.
+      PROBE_MESSAGE = "jwt-pq private/public key consistency check"
+
+      # Whether the expanded `private_key` belongs to `public_key`, by
+      # signing a probe message and verifying it. Only with a liboqs that
+      # caps its signing loop ({LibOQS.bounded_signing?}): with an older
+      # one a crafted key could keep the probe signing forever, so this
+      # returns nil (not checked).
+      #
+      # @return [Boolean, nil]
+      # @raise [SignatureError] if liboqs cannot sign with the key.
+      def check_expanded_key(public_key, private_key)
+        return nil unless LibOQS.bounded_signing?
+
+        verify(PROBE_MESSAGE, sign(PROBE_MESSAGE, private_key), public_key)
+      end
+
       # Sign a message with a secret key.
       # Returns the signature bytes.
       def sign(message, secret_key)

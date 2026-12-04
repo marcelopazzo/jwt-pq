@@ -38,10 +38,10 @@ RSpec.describe JWT::PQ::Backend do
 
     it "raises BackendError naming both ways out when neither is usable" do
       allow(described_class).to receive(:load_liboqs).and_return(JWT::PQ::LiboqsError.new("liboqs not found"))
-      allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(false)
+      allow(JWT::PQ::OpenSSLMlDsa).to receive(:unsupported_reason).and_return("openssl gem too old")
 
       expect { select_with("") }.to raise_error(JWT::PQ::BackendError) { |e|
-        expect(e.message).to include("liboqs not found", "cmake", "OpenSSL 3.5")
+        expect(e.message).to include("liboqs not found", "cmake", "openssl gem too old")
       }
     end
   end
@@ -61,10 +61,11 @@ RSpec.describe JWT::PQ::Backend do
       expect(select_with(" OpenSSL ")).to eq(JWT::PQ::OpenSSLMlDsa)
     end
 
-    it "raises BackendError when OpenSSL is forced but has no ML-DSA" do
-      allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(false)
+    it "raises BackendError saying why when OpenSSL is forced but cannot be used" do
+      allow(JWT::PQ::OpenSSLMlDsa).to receive(:unsupported_reason).and_return("the OpenSSL library has no ML-DSA")
 
-      expect { select_with("openssl") }.to raise_error(JWT::PQ::BackendError, /has no ML-DSA/)
+      expect { select_with("openssl") }
+        .to raise_error(JWT::PQ::BackendError, "JWT_PQ_BACKEND=openssl, but OpenSSL cannot be used: the OpenSSL library has no ML-DSA")
     end
 
     it "rejects an unknown name" do

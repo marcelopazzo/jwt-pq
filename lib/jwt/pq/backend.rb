@@ -82,10 +82,10 @@ module JWT
 
           raise BackendError, <<~MSG.tr("\n", " ").strip
             No ML-DSA backend is available. liboqs could not be loaded
-            (#{liboqs_error.message}), and the OpenSSL that Ruby is linked
-            against (#{OpenSSLMlDsa.library_version}) has no ML-DSA. Either
-            reinstall jwt-pq with cmake and a C compiler available so it
-            builds liboqs, or use a Ruby linked against OpenSSL 3.5 or later.
+            (#{liboqs_error.message}), and OpenSSL cannot be used:
+            #{OpenSSLMlDsa.unsupported_reason}. Either reinstall jwt-pq with
+            cmake and a C compiler available so it builds liboqs, or fix
+            the OpenSSL side.
           MSG
         end
 
@@ -97,11 +97,7 @@ module JWT
 
             MlDsa
           when :openssl
-            unless OpenSSLMlDsa.supported?
-              raise BackendError,
-                    "#{ENV_VAR}=openssl, but the OpenSSL that Ruby is linked against " \
-                    "(#{OpenSSLMlDsa.library_version}) has no ML-DSA. OpenSSL 3.5 or later is needed."
-            end
+            raise BackendError, "#{ENV_VAR}=openssl, but OpenSSL cannot be used: #{OpenSSLMlDsa.unsupported_reason}" unless OpenSSLMlDsa.supported?
 
             OpenSSLMlDsa
           end

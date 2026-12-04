@@ -9,6 +9,47 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
     end
   end
 
+  # The memoized .unsupported_reason runs this probe once per process.
+  describe "the support probe" do
+    def probe
+      described_class.send(:probe)
+    end
+
+    it "blames the library when it cannot generate an ML-DSA key" do
+      allow(OpenSSL::PKey).to receive(:generate_key).and_raise(OpenSSL::PKey::PKeyError, "unsupported algorithm")
+
+      expect(probe).to include("has no ML-DSA", "OpenSSL 3.5 or later is needed")
+    end
+
+    it "asks for a newer openssl gem when it lacks the raw key methods" do
+      allow(OpenSSL::PKey).to receive(:respond_to?).and_call_original
+      allow(OpenSSL::PKey).to receive(:respond_to?).with(:new_raw_private_key).and_return(false)
+
+      expect(probe).to include("has no raw key support", 'gem "openssl", ">= 4.0"')
+    end
+
+    context "with an OpenSSL library that has ML-DSA" do
+      before { skip "the OpenSSL here has no ML-DSA" if probe&.include?("has no ML-DSA") }
+
+      it "asks for a newer openssl gem when it cannot import raw ML-DSA keys" do
+        allow(OpenSSL::PKey).to receive(:new_raw_private_key).and_raise(OpenSSL::PKey::PKeyError, "algorithm ML-DSA-44 not found")
+
+        expect(probe).to include("cannot import raw ML-DSA keys", "openssl gem #{OpenSSL::VERSION}", 'gem "openssl", ">= 4.0"')
+      end
+
+      it "asks for a newer openssl gem when keys cannot export raw bytes" do
+        allow(OpenSSL::PKey).to receive(:generate_key).and_return(Object.new)
+
+        expect(probe).to include("cannot export raw keys", 'gem "openssl", ">= 4.0"')
+      end
+    end
+
+    it "finds nothing missing on a usable OpenSSL", :openssl do
+      expect(probe).to be_nil
+      expect(described_class.unsupported_reason).to be_nil
+    end
+  end
+
   context "when OpenSSL has ML-DSA", :openssl do
     JWT::PQ::MlDsa::ALGORITHMS.each do |alg, sizes|
       context "with #{alg}" do
@@ -46,6 +87,23 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
 
         it "raises KeyError for a key of the wrong size" do
           expect { ml_dsa.load_key("\x00" * 10, nil) }.to raise_error(JWT::PQ::KeyError)
+        end
+
+        it "derives the keypair from a seed in any encoding" do
+          seed = SecureRandom.random_bytes(32)
+
+          expect(ml_dsa.keypair_from_seed(seed.dup.force_encoding(Encoding::UTF_8))).to eq(ml_dsa.keypair_from_seed(seed))
+        end
+
+        it "checks an expanded private key against the public key in full" do
+          pk, sk = ml_dsa.keypair
+          other_pk, other_sk = ml_dsa.keypair
+          flipped = sk.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
+
+          expect(ml_dsa.check_expanded_key(pk, sk)).to be true
+          expect(ml_dsa.check_expanded_key(other_pk, sk)).to be false
+          expect(ml_dsa.check_expanded_key(pk, other_sk)).to be false
+          expect(ml_dsa.check_expanded_key(pk, flipped)).to be false
         end
       end
     end
