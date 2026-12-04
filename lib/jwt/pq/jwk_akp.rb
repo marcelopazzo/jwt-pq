@@ -28,6 +28,13 @@ module JWT
         # cannot be set or overridden through params or `[]=`.
         KEY_MEMBERS = %i[kty alg pub priv].freeze
 
+        # Serializes building a JWK's keys on first use, so concurrent callers
+        # all get the same Key (destroying one must not leave another in
+        # use). One lock for the class keeps JWKs free of a Mutex, which
+        # Marshal cannot dump; a build takes well under a millisecond.
+        KEY_LOCK = Mutex.new
+        private_constant :KEY_LOCK
+
         # @param key [JWT::PQ::Key, Hash, JWT::JWK::KeyBase] the key, or its
         #   JWK members (string or symbol keys).
         # @param params [Hash, String, nil] extra JWK members such as `kid`
@@ -40,9 +47,6 @@ module JWT
           params = { kid: params } if params.is_a?(String)
           params = params.transform_keys(&:to_sym)
 
-          # Serializes building the keys on first use, so concurrent callers
-          # all get the same Key (destroying one must not leave another).
-          @key_lock = Mutex.new
           key_params = extract_key_params(key)
           check_jwk_params!(key_params, params)
           super(options, freeze_public_members(key_params.merge(params)))
@@ -51,7 +55,7 @@ module JWT
         # @return [JWT::PQ::Key] the public key, built on first use.
         # @raise [JWT::JWKError] if `pub` is not a valid key for `alg`.
         def verify_key
-          @verify_key || @key_lock.synchronize { @verify_key ||= build_key(include_private: false) }
+          @verify_key || KEY_LOCK.synchronize { @verify_key ||= build_key(include_private: false) }
         end
 
         # @return [JWT::PQ::Key, nil] the private key, built on first use,
@@ -61,7 +65,7 @@ module JWT
           return @signing_key if @signing_key
           return nil unless private?
 
-          @key_lock.synchronize { @signing_key ||= build_key(include_private: true) }
+          KEY_LOCK.synchronize { @signing_key ||= build_key(include_private: true) }
         end
 
         # Verify with this JWK. A malformed JWK cannot have signed anything:

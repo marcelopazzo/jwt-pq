@@ -190,6 +190,12 @@ RSpec.describe JWT::PQ::JWK::AKP do
       expect { token.sign!(key: bad, algorithm: "ML-DSA-65") }.to raise_error(JWT::EncodeError)
     end
 
+    it "can be dumped with Marshal before its keys are built" do
+      jwk = JWT::JWK.import(roundtrip(JWT::JWK.new(key).export))
+
+      expect(Marshal.load(Marshal.dump(jwk)).export).to eq(jwk.export)
+    end
+
     it "reuses the keys of the JWK it re-wraps" do
       jwk = JWT::JWK.new(key)
       member = JWT::JWK::Set.new([jwk]).first
