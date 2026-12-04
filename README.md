@@ -12,7 +12,7 @@ Post-quantum JWT signatures for Ruby. Adds **ML-DSA** (FIPS 204) support to the 
 - ML-DSA-44, ML-DSA-65, and ML-DSA-87 algorithms
 - Hybrid EdDSA + ML-DSA dual signatures
 - Drop-in integration with `JWT.encode` / `JWT.decode`
-- PEM serialization (SPKI / PKCS#8) via [pqc_asn1](https://github.com/msuliq/pqc_asn1)
+- PEM serialization: SPKI public keys via [pqc_asn1](https://github.com/msuliq/pqc_asn1), RFC 9881 PKCS#8 private keys
 - JWK export/import with RFC 7638 thumbprints and RFC 9278 thumbprint URIs
 
 ## Migrating from RS256, ES256 or EdDSA
@@ -97,9 +97,10 @@ restored.public_key == key.public_key   # => true
 ```
 
 A private JWK carries the seed as `priv` (RFC 9964), so importing one
-gives a key with a seed. `Key#seed` is nil for keys built from an
-expanded private key (a private PEM, or a JWK `priv` written by jwt-pq
-before 0.8.0), because the expanded key cannot be turned back into a
+gives a key with a seed, and so does a private PEM in the seed or both
+form. `Key#seed` is nil for keys built from an expanded private key only
+(a PEM or JWK `priv` written by jwt-pq before 0.8.0, or an RFC 9881
+`expandedKey` PEM), because the expanded key cannot be turned back into a
 seed. `Key#destroy!` zeroes the seed along with the private key.
 
 Treat the seed with the same care as the private key (RFC 9964 §7.1),
@@ -139,16 +140,34 @@ The hybrid signature is a concatenation of `Ed25519 (64 bytes) || ML-DSA`, store
 ```ruby
 # Export
 pub_pem  = key.to_pem          # SPKI format
-priv_pem = key.private_to_pem  # PKCS#8 container, jwt-pq-specific contents (see below)
+priv_pem = key.private_to_pem  # PKCS#8, RFC 9881 seed form
 
 # Import
 pub_key  = JWT::PQ::Key.from_pem(pub_pem)
 full_key = JWT::PQ::Key.from_pem_pair(public_pem: pub_pem, private_pem: priv_pem)
 ```
 
-Public PEMs are standard SPKI. Private PEMs are not yet in the RFC 9881
-encoding: use them only to move keys between jwt-pq processes, not with
-OpenSSL or other libraries. See [SPEC.md](SPEC.md#known-divergences-from-the-specs).
+Public PEMs are standard SPKI. Private PEMs follow RFC 9881 and work
+with OpenSSL 3.5 and later in both directions:
+
+- A key with a seed is written in the `seed` form: 32 bytes of key
+  material, with no public key (the seed determines it).
+- A key without a seed is written in the `expandedKey` form with its
+  public key, so `from_pem` can load it on its own.
+- `from_pem` reads the `seed`, `expandedKey` and `both` forms (OpenSSL
+  writes `both`), checks that the parts of the key agree, and needs
+  `from_pem_pair` only for an `expandedKey` PEM without a public key.
+
+Loading a PEM that holds only a seed needs seeded key generation for its
+parameter set (see [Keys from a seed](#keys-from-a-seed); the bundled
+liboqs always has it, and `JWT::PQ.seed_keygen_available?` tells). Without
+it such a PEM does not load, and OpenSSL's `both` form loads through
+`from_pem_pair`, which supplies the public key to check the expanded key
+against.
+
+Private PEMs written by jwt-pq before 0.8.0 still load, with a one-time
+deprecation warning. Re-export them with `private_to_pem` to get the
+RFC 9881 encoding; jwt-pq 0.7 and earlier cannot read the new PEMs.
 
 ### JWK
 
@@ -197,7 +216,7 @@ key.jwk_thumbprint_uri
 Private JWKs follow RFC 9964 and are interchangeable with other
 implementations: `priv` is the key's 32-byte seed, and `JWK.import`
 derives the key pair from it and checks that it matches `pub`. A key
-without a seed, such as one loaded from a private PEM, cannot be exported
+without a seed, such as one loaded from a pre-0.8.0 PEM, cannot be exported
 as a private JWK; `export(include_private: true)` raises `KeyError` for
 it. With a system or `OQS_LIB` liboqs that cannot derive keys from a
 seed, no key has a seed, so private JWKs cannot be written or read. `pub` and `priv` must be unpadded base64url.
@@ -466,7 +485,7 @@ jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum sign
 - [RFC 9864](https://datatracker.ietf.org/doc/rfc9864/) — Fully-Specified Algorithms for JOSE and COSE *(published October 2025)*
 - [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) — ML-DSA itself *(final)*
 
-Signatures, public keys, JWKs (public and private), and thumbprints conform to RFC 9964. Private PEMs do not yet: they hold the expanded key, which RFC 9881 permits, but without the inner DER encoding the RFC defines, so they should only be re-imported by jwt-pq.
+Signatures, public keys, JWKs (public and private), and thumbprints conform to RFC 9964, and PEMs (public and private) to RFC 9881.
 
 See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the hybrid-mode convention, and the compatibility policy.
 

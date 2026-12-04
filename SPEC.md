@@ -54,6 +54,9 @@ Everything a verifier touches is implemented to RFC 9964:
 - Strict base64url (RFC 7515 §2) for `pub` and `priv`: no padding, URL-safe alphabet only
 - JWK Thumbprints over `alg`, `kty`, `pub`
 - SPKI public-key PEMs (raw FIPS 204 public key in the BIT STRING)
+- PKCS#8 private-key PEMs in the RFC 9881 `seed` form (or `expandedKey`
+  with a PKCS#8 v2 public key for keys without a seed); all three
+  RFC 9881 forms are read, and their parts checked against each other
 
 How this is checked: verification runs against the NIST ACVP known-answer
 vectors for all three parameter sets. The cross-language interop workflow
@@ -64,41 +67,24 @@ other's private JWK and signing with it. It also exchanges raw
 message signatures with `dilithium-py` in both directions, including
 decoding the `pub` member of an exported JWK. Thumbprints are also
 checked against the `kid` values RFC 9964 publishes for its Appendix A.1
-example keys. SPKI PEMs are not yet checked against a second
-implementation.
+example keys. Private PEMs are exchanged with OpenSSL in both directions
+in the test suite when the linked OpenSSL supports ML-DSA.
 
 ## Known divergences from the specs
 
-The one remaining divergence concerns **private-key serialization only**.
-Signatures, public keys, and thumbprints are unaffected, so tokens
-signed by jwt-pq verify with any conforming implementation and vice
-versa.
+None. Earlier releases diverged in private-key serialization only, and
+both divergences are resolved in 0.8.0:
 
-1. **PKCS#8 private-key PEMs carry the raw expanded key.** RFC 9881
-   defines the PKCS#8 `privateKey` content as a DER-encoded `CHOICE` of
-   seed, expanded key (a nested `OCTET STRING`), or both, and recommends
-   the seed. `Key#private_to_pem` writes the expanded key bytes directly
-   into the `privateKey` OCTET STRING, without the inner `CHOICE`
-   encoding, and `Key.from_pem` / `Key.from_pem_pair` expect the same.
-   The embedded public key (`[1]`) is likewise written as the raw key
-   bytes rather than as BIT STRING content. These PEMs round-trip within
-   jwt-pq but should not be expected to load in other tooling. In the
-   other direction, an RFC 9881-conforming private PEM — seed form or
-   `CHOICE`-wrapped expanded key, as OpenSSL 3.5 writes — is rejected
-   with a `KeyError`: an invalid private key size from `from_pem_pair`,
-   or a missing public key from `from_pem`.
+- **JWK `priv`** held the expanded private key instead of the RFC 9964
+  seed. jwt-pq now writes the seed ([#83](https://github.com/marcelopazzo/jwt-pq/issues/83)).
+- **PKCS#8 private PEMs** held the bare expanded key, without the RFC
+  9881 `CHOICE` encoding, and wrote the embedded public key without the
+  BIT STRING unused-bits byte. jwt-pq now writes the RFC 9881 `seed`
+  form, or `expandedKey` with a correctly encoded public key for keys
+  without a seed ([#84](https://github.com/marcelopazzo/jwt-pq/issues/84)).
 
-   Until this is resolved, use private PEMs only to move keys between
-   jwt-pq processes, or use a private JWK, which follows RFC 9964. The
-   fix is planned for the next breaking release
-   ([#84](https://github.com/marcelopazzo/jwt-pq/issues/84)); following
-   the compatibility policy below, the import side will keep accepting
-   the current form for at least one minor version.
-
-Resolved: before 0.8.0 the JWK `priv` member held the expanded private
-key instead of the RFC 9964 seed. jwt-pq now writes the seed, and still
-reads the old form for one transition release with a deprecation
-warning.
+Following the compatibility policy below, both old forms are still read
+in 0.8.x, each with a one-time deprecation warning.
 
 Any further divergence will be listed here with a link to the commit
 that introduced it.
@@ -107,8 +93,7 @@ that introduced it.
 
 The ML-DSA wire format is now fixed by RFC 9964, so the `alg`, `kty`,
 and `pub` values jwt-pq emits are stable. Changes are still expected in
-two places: closing the private-key divergences above, and the hybrid
-mode. Once `draft-ietf-jose-pq-composite-sigs` settles, its algorithms
+the hybrid mode. Once `draft-ietf-jose-pq-composite-sigs` settles, its algorithms
 will be added under their own `alg` names next to `EdDSA+ML-DSA-*`,
 whose format stays as it is and which will then be deprecated. Removing
 a deprecated algorithm is a breaking change and ships under the same
@@ -139,9 +124,8 @@ rules. Our policy for those changes:
    previous form for at least one further minor to ease migration.
    (`draft-ietf-cose-dilithium` became RFC 9964 with no change to the
    `alg`, `kty`, or `pub` values jwt-pq already emitted. Private-key
-   serialization followed later: the RFC 9964 seed `priv` in 0.8.0, and
-   the RFC 9881 PKCS#8 encoding still pending — see "Known divergences"
-   above.)
+   serialization followed in 0.8.0: the RFC 9964 seed `priv` and the
+   RFC 9881 PKCS#8 encoding — see "Known divergences" above.)
 
 5. **Hybrid mode.** Rule 4 does not apply to `EdDSA+ML-DSA-*`: it is
    jwt-pq's own format, not an earlier revision of

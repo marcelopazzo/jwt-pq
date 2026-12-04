@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "openssl"
 require "pqc_asn1"
 require "securerandom"
 
@@ -54,8 +55,9 @@ module JWT
       # The FIPS 204 key-generation seed (ξ) this key was derived from.
       #
       # Present for keys created by {.generate} or {.from_seed}; nil for
-      # keys built from an expanded secret key (for example by {.new} or a
-      # PEM / JWK import), which cannot be turned back into a seed, and
+      # keys built from an expanded secret key (for example by {.new}, or
+      # from a PEM or JWK that holds no seed), which cannot be turned back
+      # into a seed, and
       # after {#destroy!}.
       #
       # The seed is the most compact form of the private key: {.from_seed}
@@ -126,8 +128,8 @@ module JWT
       #
       # The same seed always produces the same keypair, so storing the
       # seed is enough to restore the key. RFC 9964 specifies this form
-      # for the JWK `priv` member, which {JWK} reads and writes, and
-      # RFC 9881 allows it in PKCS#8 (not yet supported in PEMs).
+      # for the JWK `priv` member and RFC 9881 recommends it in PKCS#8;
+      # {JWK} and {#private_to_pem} write it.
       #
       # Needs the liboqs bundled with jwt-pq: seeded key generation is not
       # in liboqs's public API, and jwt-pq binds the internal function of
@@ -276,27 +278,33 @@ module JWT
 
       # Import a Key from a PEM string.
       #
-      # Accepts both SPKI (public-only) and PKCS#8 (private + embedded public)
-      # PEM documents. For a PKCS#8 PEM that does not carry the public key,
-      # use {.from_pem_pair} with a separate public PEM instead.
+      # Accepts SPKI public-key PEMs and PKCS#8 private-key PEMs. Private
+      # PEMs may hold any RFC 9881 form of the private key — `seed`,
+      # `expandedKey` or `both`, as OpenSSL writes them — or the format
+      # jwt-pq wrote before 0.8.0, which is still read with a one-time
+      # deprecation warning.
       #
-      # Private PEMs must have been written by jwt-pq ({#private_to_pem});
-      # RFC 9881-encoded private keys from other tools are not yet
-      # accepted. Public (SPKI) PEMs from any conforming tool work.
+      # A seed is expanded into the key pair; in the `both` form the
+      # expanded key that comes with it must match. (With a liboqs that
+      # cannot derive keys from a seed, a `both` PEM loads through
+      # {.from_pem_pair} from its expanded key alone: the seed is dropped
+      # and not checked.) A private PEM without
+      # a seed must carry the public key, or be loaded with
+      # {.from_pem_pair}.
       #
       # @param pem_string [String] a PEM-encoded key document.
       # @return [Key] a public-only or full keypair, depending on the PEM format.
-      # @raise [KeyError] for unknown OIDs or PKCS#8 PEMs missing the public key.
+      # @raise [KeyError] for unknown OIDs, malformed or inconsistent
+      #   private keys, or a private PEM without a seed or a public key.
       def self.from_pem(pem_string)
+        return from_private_pem(pem_string) if private_pem?(pem_string)
+
         info = PqcAsn1::DER.parse_pem(pem_string)
         alg_name = resolve_oid!(info.oid)
 
         case info.format
-        when :spki  then new(algorithm: alg_name, public_key: info.key)
-        when :pkcs8 then build_from_pkcs8(info, alg_name)
-        # :nocov: — defensive guard; PqcAsn1::DER.parse_pem only returns :spki or :pkcs8
-        else raise KeyError, "Unsupported PEM format: #{info.format}"
-          # :nocov:
+        when :spki then new(algorithm: alg_name, public_key: info.key)
+        else raise KeyError, "Unsupported PEM: expected a PUBLIC KEY or PRIVATE KEY block (got #{info.format})"
         end
       ensure
         info&.key&.wipe! if info&.format == :pkcs8
@@ -304,29 +312,40 @@ module JWT
 
       # Import a Key from separate public and private PEM strings.
       #
-      # Use this when your private PEM is PKCS#8 without an embedded public
-      # key, or when public and private material come from different sources.
+      # Use this when your private PEM has neither a seed nor an embedded
+      # public key, or when public and private material come from
+      # different sources. The private PEM may be in any form
+      # {.from_pem} accepts; the public key must match it.
       #
       # @param public_pem [String] SPKI-encoded public key PEM.
       # @param private_pem [String] PKCS#8-encoded private key PEM.
       # @return [Key] a full keypair.
-      # @raise [KeyError] if the OIDs are unknown or the public and private
-      #   PEMs specify different algorithms.
+      # @raise [KeyError] if the OIDs are unknown, the PEMs specify
+      #   different algorithms, or the public key does not match.
       def self.from_pem_pair(public_pem:, private_pem:)
-        pub_info = PqcAsn1::DER.parse_pem(public_pem)
-        priv_info = PqcAsn1::DER.parse_pem(private_pem)
+        pub_alg, public_key = read_public_pem(public_pem)
+        contents = read_private_pem(private_pem)
+        unless contents.algorithm == pub_alg
+          PKCS8.wipe(contents.seed)
+          PKCS8.wipe(contents.expanded_key)
+          raise KeyError, "Algorithm mismatch: public=#{pub_alg}, private=#{contents.algorithm}"
+        end
 
-        pub_alg = OID_TO_ALGORITHM[pub_info.oid]
-        priv_alg = OID_TO_ALGORITHM[priv_info.oid]
+        from_pkcs8_contents(contents, public_key)
+      end
 
-        raise KeyError, "Unknown OID in public PEM: #{pub_info.oid.dotted}" unless pub_alg
-        raise KeyError, "Unknown OID in private PEM: #{priv_info.oid.dotted}" unless priv_alg
-        raise KeyError, "Algorithm mismatch: public=#{pub_alg}, private=#{priv_alg}" unless pub_alg == priv_alg
+      # @api private
+      def self.read_public_pem(public_pem)
+        raise KeyError, "Expected a public key PEM, got a private key PEM" if private_pem?(public_pem)
 
-        sk_bytes = extract_secure_bytes(priv_info.key)
-        new(algorithm: pub_alg, public_key: pub_info.key, private_key: sk_bytes)
+        info = PqcAsn1::DER.parse_pem(public_pem)
+        alg = OID_TO_ALGORITHM[info.oid]
+        raise KeyError, "Unknown OID in public PEM: #{info.oid.dotted}" unless alg
+        raise KeyError, "Expected a public key PEM, got #{info.format}" unless info.format == :spki
+
+        [alg, info.key]
       ensure
-        priv_info&.key&.wipe!
+        info&.key&.wipe! if info&.format == :pkcs8
       end
 
       # Export the public key as an SPKI PEM string.
@@ -338,17 +357,16 @@ module JWT
         PqcAsn1::PEM.encode(der, "PUBLIC KEY")
       end
 
-      # Export the private key as a PKCS#8 PEM string.
+      # Export the private key as an RFC 9881 PKCS#8 PEM string.
       #
-      # The PEM carries both the private key and the public key (so the pair
-      # can later be re-imported with {.from_pem} alone).
+      # A key with a seed is written in the `seed` form (RFC 9881's
+      # recommended form, 32 bytes of key material), without the public
+      # key, which the seed determines. A key without a seed is written
+      # in the `expandedKey` form together with its public key (PKCS#8
+      # version 2), so {.from_pem} can load it on its own. OpenSSL 3.5 and
+      # later read both.
       #
-      # The contents are not yet in the RFC 9881 encoding (the expanded key
-      # is written without the `CHOICE` wrapper), so this PEM can only be
-      # re-imported by jwt-pq — not by OpenSSL or other libraries. See
-      # SPEC.md, "Known divergences".
-      #
-      # Thread-safe: the read of `@private_key` and the DER build are
+      # Thread-safe: the read of the key material and the DER build are
       # serialized against {#destroy!} on the per-instance mutex, so a
       # concurrent `destroy!` cannot zero the bytes mid-encode.
       #
@@ -358,9 +376,15 @@ module JWT
         @op_mutex.synchronize do
           raise KeyError, "Private key not available" unless @private_key
 
-          oid = ALGORITHM_OIDS[@algorithm]
-          secure_der = PqcAsn1::DER.build_pkcs8(oid, @private_key, public_key: @public_key)
-          secure_der.to_pem
+          der =
+            if @seed
+              PKCS8.build(@algorithm, seed: @seed)
+            else
+              PKCS8.build(@algorithm, expanded_key: @private_key, public_key: @public_key)
+            end
+          PqcAsn1::PEM.encode(der, "PRIVATE KEY")
+        ensure
+          PKCS8.wipe(der)
         end
       end
 
@@ -370,26 +394,143 @@ module JWT
       end
 
       # @api private
-      #
-      # Extract bytes from a PqcAsn1::SecureBuffer using the safe block API.
-      # The yielded String shares the SecureBuffer's C-level memory, so
-      # String.new / dup / b all get zeroed when the block exits.
-      # bytes.bytes.pack creates a fully independent copy via integer array.
-      def self.extract_secure_bytes(secure_buffer)
-        secure_buffer.use { |bytes| bytes.bytes.pack("C*") }
-      end
-
-      # @api private
       def self.resolve_oid!(oid)
         OID_TO_ALGORITHM[oid] || raise(KeyError, "Unknown OID in PEM: #{oid.dotted}")
       end
 
       # @api private
-      def self.build_from_pkcs8(info, alg_name)
-        raise KeyError, "PKCS#8 PEM for #{alg_name} missing public key. Use from_pem_pair." unless info.public_key
+      def self.private_pem?(pem_string)
+        pem_string.is_a?(String) && pem_string.b.include?(PKCS8::PEM_BEGIN)
+      end
 
-        sk_bytes = extract_secure_bytes(info.key)
-        new(algorithm: alg_name, public_key: info.public_key, private_key: sk_bytes)
+      # @api private
+      def self.from_private_pem(pem_string)
+        from_pkcs8_contents(read_private_pem(pem_string), nil)
+      end
+
+      # @api private
+      def self.read_private_pem(pem_string)
+        der = PKCS8.decode_pem(pem_string)
+        PKCS8.parse(der)
+      ensure
+        PKCS8.wipe(der)
+      end
+
+      # @api private
+      #
+      # Build a Key from parsed PKCS#8 contents. `public_key` comes from
+      # {.from_pem_pair}; the document may carry one as well.
+      def self.from_pkcs8_contents(contents, public_key)
+        public_key = pkcs8_public_key(contents, public_key)
+        key = contents.seed ? from_pkcs8_seed(contents, public_key) : from_pkcs8_expanded(contents, public_key)
+        warn_legacy_pem if contents.legacy
+        key
+      ensure
+        PKCS8.wipe(contents.seed)
+        # A key built from the expanded key owns those bytes.
+        PKCS8.wipe(contents.expanded_key) unless key&.private_key.equal?(contents.expanded_key)
+      end
+
+      # @api private
+      def self.pkcs8_public_key(contents, public_key)
+        return contents.public_key unless public_key
+        return public_key if contents.public_key.nil? || same_bytes?(contents.public_key, public_key)
+
+        raise KeyMismatchError, "The public key in the private PEM does not match the public PEM"
+      end
+
+      # @api private
+      def self.from_pkcs8_seed(contents, public_key)
+        alg = contents.algorithm
+        return from_pkcs8_without_seed_keygen(contents, public_key) unless MlDsa.new(alg).seed_keypair_available?
+
+        key = from_seed(alg, contents.seed)
+        if contents.expanded_key && !same_bytes?(key.private_key, contents.expanded_key)
+          key.destroy!
+          raise KeyMismatchError, "The seed and the expanded key in the private PEM do not match"
+        end
+        if public_key && !same_bytes?(key.public_key, public_key)
+          key.destroy!
+          raise KeyMismatchError, "The public key does not match the key derived from the seed"
+        end
+        key
+      end
+
+      # @api private
+      #
+      # The loaded liboqs cannot expand the seed. The both form also
+      # carries the expanded key, which is usable on its own.
+      def self.from_pkcs8_without_seed_keygen(contents, public_key)
+        alg = contents.algorithm
+        return from_expanded_key(alg, public_key, contents.expanded_key) if contents.expanded_key && public_key
+
+        reason = "it holds a seed, and the loaded liboqs cannot derive keys from one (use the liboqs bundled with jwt-pq)"
+        reason += ". Its expanded key can be used instead: pass the public key too, with from_pem_pair" if contents.expanded_key
+        raise KeyError, "Cannot load this #{alg} private PEM: #{reason}"
+      end
+
+      # @api private
+      def self.from_pkcs8_expanded(contents, public_key)
+        raise KeyError, "PKCS#8 PEM for #{contents.algorithm} has no seed and no public key. Use from_pem_pair." unless public_key
+
+        from_expanded_key(contents.algorithm, public_key, contents.expanded_key)
+      end
+
+      # @api private
+      #
+      # Build a Key from an expanded private key that was not derived
+      # here, and check that it belongs to `public_key`. First without
+      # signing: an expanded ML-DSA key starts with rho, the first 32
+      # bytes of its public key (FIPS 204 Algorithms 22 and 24), which
+      # rejects random bytes and the key of another public key. Then by
+      # signing a probe message and verifying it with `public_key`, which
+      # catches the rest, but only with a liboqs that caps its signing
+      # loop ({LibOQS.bounded_signing?}): with an older one, a crafted key
+      # whose rho matches could keep the probe signing forever, so the
+      # check stops at rho there. Signing with such a key later can still
+      # loop: private keys must come from a trusted source (see
+      # SECURITY.md).
+      def self.from_expanded_key(alg, public_key, private_key)
+        key = new(algorithm: alg, public_key: public_key, private_key: private_key)
+        raise KeyMismatchError, "The public key does not match the expanded private key" unless OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+
+        return key unless LibOQS.bounded_signing?
+
+        probe = "jwt-pq private/public key consistency check"
+        return key if MlDsa.new(alg).verify(probe, key.sign(probe), public_key)
+
+        raise KeyMismatchError, "The public key does not match the expanded private key"
+      rescue StandardError => e
+        key&.destroy!
+        # A probe that liboqs refuses to sign means bad key material; any
+        # other error (a missing library, for one) is not about the key.
+        raise unless e.is_a?(SignatureError)
+
+        raise KeyError, "Invalid #{alg} expanded private key: #{e.message}"
+      end
+
+      # @api private
+      def self.same_bytes?(left, right)
+        left.bytesize == right.bytesize && OpenSSL.fixed_length_secure_compare(left, right)
+      end
+
+      @legacy_pem_warned = false
+      @legacy_pem_warn_lock = Mutex.new
+
+      # @api private
+      #
+      # Warn once per process about a private PEM in the pre-0.8.0 format.
+      def self.warn_legacy_pem
+        first = @legacy_pem_warn_lock.synchronize do
+          next false if @legacy_pem_warned
+
+          @legacy_pem_warned = true
+        end
+        return unless first
+
+        warn "jwt-pq: this private key PEM is in the format jwt-pq wrote before 0.8.0, which other tools " \
+             "cannot read and which will stop being accepted in a future release. Re-export it with " \
+             "Key#private_to_pem to get the RFC 9881 encoding."
       end
 
       # @api private
@@ -423,7 +564,10 @@ module JWT
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
       end
 
-      private_class_method :resolve_algorithm, :extract_secure_bytes, :resolve_oid!, :build_from_pkcs8
+      private_class_method :resolve_algorithm, :resolve_oid!, :read_public_pem, :private_pem?, :from_private_pem,
+                           :read_private_pem, :from_pkcs8_contents, :pkcs8_public_key, :from_pkcs8_seed, :from_pkcs8_without_seed_keygen,
+                           :from_pkcs8_expanded,
+                           :from_expanded_key, :same_bytes?, :warn_legacy_pem
 
       private
 

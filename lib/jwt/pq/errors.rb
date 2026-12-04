@@ -14,6 +14,11 @@ module JWT
     # Raised for malformed keys, wrong key types, or invalid key material.
     class KeyError < Error; end
 
+    # Raised when the parts of an imported private key do not belong
+    # together: a seed, expanded private key and public key that do not
+    # derive from one another.
+    class KeyMismatchError < KeyError; end
+
     # Raised when an optional runtime dependency (e.g. `ed25519` for hybrid
     # mode) is needed but not installed.
     class MissingDependencyError < Error; end
