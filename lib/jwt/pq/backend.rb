@@ -56,9 +56,9 @@ module JWT
           end
         end
 
-        # Switch backend. Meant for tests and for applications that pick a
-        # backend in code instead of the environment. Keys already built
-        # keep the backend they were created with.
+        # Switch backend. For jwt-pq's own tests and benchmarks; applications
+        # choose with JWT_PQ_BACKEND. Keys already built keep the backend
+        # they were created with.
         def use!(name)
           name = validate_name!(name)
           @lock.synchronize { @current = load!(name) }

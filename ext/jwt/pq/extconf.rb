@@ -33,9 +33,10 @@ def use_system_libraries?
     enable_config("system-libraries", false)
 end
 
-def skip_liboqs?
-  %w[1 true yes].include?(ENV.fetch("JWT_PQ_SKIP_LIBOQS", "").strip.downcase) ||
-    !with_config("liboqs", true)
+# JWT_PQ_BACKEND=openssl, the variable that forces the OpenSSL backend at
+# runtime, also says not to build liboqs here.
+def openssl_backend_forced?
+  ENV.fetch("JWT_PQ_BACKEND", "").strip.downcase == "openssl"
 end
 
 OPENSSL_MIN_GEM_VERSION = "4.0"
@@ -233,13 +234,13 @@ if use_system_libraries?
   exit 0
 end
 
-if skip_liboqs?
+if openssl_backend_forced?
   unless openssl_ml_dsa?
-    abort "ERROR: JWT_PQ_SKIP_LIBOQS / --without-liboqs was given, but this Ruby's OpenSSL " \
+    abort "ERROR: JWT_PQ_BACKEND=openssl was given, but this Ruby's OpenSSL " \
           "(#{openssl_version}) has no ML-DSA, so jwt-pq would have no backend. OpenSSL 3.5 or later is needed."
   end
 
-  skip_build_for_openssl("JWT_PQ_SKIP_LIBOQS / --without-liboqs given")
+  skip_build_for_openssl("JWT_PQ_BACKEND=openssl given")
 end
 
 check_cmake!

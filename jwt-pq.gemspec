@@ -38,10 +38,8 @@ Gem::Specification.new do |spec|
     Ruby 3.2 to 3.4 add gem "openssl", ">= 4.0" to your Gemfile. Check
     which one is used with JWT::PQ.backend. To use a system liboqs:
       gem install jwt-pq -- --use-system-libraries
-    To skip building liboqs even when cmake is present:
-      JWT_PQ_SKIP_LIBOQS=1 gem install jwt-pq
-    (a system liboqs is still preferred at runtime if one is found;
-    set JWT_PQ_BACKEND=openssl to always use OpenSSL).
+    To use OpenSSL even when cmake is present, set JWT_PQ_BACKEND=openssl
+    for the install (it skips the liboqs build) and at runtime.
     For hybrid EdDSA+ML-DSA mode, add 'jwt-eddsa' to your Gemfile.
   MSG
 

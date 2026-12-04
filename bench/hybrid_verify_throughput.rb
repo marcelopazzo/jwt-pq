@@ -31,5 +31,6 @@ ips = entry.stats.central_tendency
 us_per_op = 1_000_000.0 / ips
 
 puts "METRIC algorithm=#{ALG}"
+puts "METRIC backend=#{JWT::PQ.backend}"
 puts "METRIC verifies_per_sec=#{ips.round(2)}"
 puts "METRIC us_per_verify=#{us_per_op.round(2)}"
