@@ -264,9 +264,10 @@ module JWT
       # rho, the first 32 bytes of its public key (FIPS 204 Algorithms 22
       # and 24), which rejects random bytes and the key of another pub.
       # Then by signing a probe message and verifying it with `pub`, which
-      # catches the rest. liboqs bounds its signing loop (mldsa-native's
-      # MLD_CONFIG_MAX_SIGNING_ATTEMPTS) and reports exhaustion as an
-      # error, so signing with a crafted key always ends.
+      # catches the rest. The bundled liboqs 0.16.0 (mldsa-native) bounds
+      # its signing loop (MLD_CONFIG_MAX_SIGNING_ATTEMPTS) and reports
+      # exhaustion as an error, so signing with a crafted key always ends
+      # there; an older system liboqs may not (see SECURITY.md).
       def self.key_from_expanded(alg, pub_bytes, priv_bytes)
         key = Key.new(algorithm: alg, public_key: pub_bytes, private_key: priv_bytes)
         unless OpenSSL.fixed_length_secure_compare(priv_bytes.byteslice(0, 32), pub_bytes.byteslice(0, 32))
