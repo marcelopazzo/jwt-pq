@@ -25,7 +25,8 @@ classical and ML-DSA tokens side by side until the old key is retired.
 ## Requirements
 
 - Ruby >= 3.2
-- CMake >= 3.15 and a C compiler — gcc or clang (for building the bundled liboqs)
+- A C compiler (gcc or clang)
+- CMake >= 3.15, to build the bundled liboqs. Not needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
 
 ## Installation
 
@@ -38,6 +39,8 @@ gem "jwt-eddsa"
 ```
 
 liboqs is automatically compiled from source during gem installation (ML-DSA algorithms only, ~30 seconds).
+This is the default and the recommended setup. If you cannot install CMake, set `JWT_PQ_BACKEND=openssl` to
+use the ML-DSA in OpenSSL 3.5+ instead: see [Backends](#backends).
 
 ### Using system liboqs
 
@@ -113,10 +116,14 @@ bundles (0.16.0) and only after a known-answer self-test passes when
 the library loads. The bundled library qualifies when that self-test
 passes (it does on every platform CI covers); a system or `OQS_LIB`
 library qualifies if it is that version, exports the function and
-passes the self-test. Check with `JWT::PQ.seed_keygen_available?` (optionally for one
+passes the self-test. The [OpenSSL backend](#backends) derives keys from
+a seed through OpenSSL's documented API, unless OpenSSL is configured to
+refuse seed-only keys (its `ml-dsa.input_formats` option).
+
+Check with `JWT::PQ.seed_keygen_available?` (optionally for one
 parameter set). Without it, `Key.from_seed` raises
-`JWT::PQ::LiboqsError`, and `Key.generate` falls back to liboqs's own key
-generation (with `Key#seed` nil).
+`JWT::PQ::BackendError` (`LiboqsError` on liboqs), and `Key.generate`
+falls back to the backend's own key generation (with `Key#seed` nil).
 
 ### Hybrid EdDSA + ML-DSA
 
@@ -475,7 +482,71 @@ Numbers are illustrative — rerun `bundle exec ruby bench/sign_throughput.rb` o
 
 ## Backends
 
-ML-DSA operations are delegated to [liboqs](https://github.com/open-quantum-safe/liboqs), bundled and compiled during `gem install`. An alternative OpenSSL 3.5+ backend is tracked in [#14](https://github.com/marcelopazzo/jwt-pq/issues/14) and will be added once OpenSSL 3.5 ships widely in distros.
+ML-DSA runs on one of two backends. liboqs is the default; OpenSSL is used only when you ask for it with
+`JWT_PQ_BACKEND=openssl`. jwt-pq never switches backend on its own. Keys, signatures, PEMs and JWKs are the
+same on both: a key made on one works on the other.
+
+| | `:liboqs` (default, recommended) | `:openssl` |
+|---|---|---|
+| Used when | `JWT_PQ_BACKEND` is unset, or `liboqs` | `JWT_PQ_BACKEND=openssl` |
+| Needs | CMake at install, to build the bundled liboqs | Ruby linked against OpenSSL 3.5+, and the `openssl` gem 4.0+ |
+| Signing | about 3.5x to 4x faster ([measured](#performance-by-backend)) | |
+| Verifying | about 1.7x faster | |
+| `destroy!` | zeroes the private key at once | drops the key; OpenSSL clears it when it is garbage-collected |
+
+### Which one to use
+
+- **You can install CMake:** do nothing. The gem builds liboqs and uses it.
+- **You cannot install CMake, and Ruby links OpenSSL 3.5+** (Ubuntu 26.04, Debian 13, RHEL 10.1+,
+  Homebrew): set `JWT_PQ_BACKEND=openssl` for the install, which then skips the liboqs build, and at
+  runtime:
+
+  ```sh
+  JWT_PQ_BACKEND=openssl bundle install
+  JWT_PQ_BACKEND=openssl bundle exec ruby app.rb
+  ```
+
+  Ruby 4.0 ships the `openssl` gem this needs. On Ruby 3.2 to 3.4, whose `openssl` gem cannot import ML-DSA
+  keys, also add a newer one to your Gemfile:
+
+  ```ruby
+  gem "openssl", ">= 4.0"
+  ```
+
+- **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12): CMake is the only way.
+
+Without CMake and without `JWT_PQ_BACKEND=openssl`, the install fails and says so.
+
+### Checking and troubleshooting
+
+`JWT::PQ.backend` returns `:liboqs` or `:openssl`.
+
+| `JWT_PQ_BACKEND` | Backend | If it cannot be used |
+|---|---|---|
+| unset, or `liboqs` | liboqs | raises `JWT::PQ::LiboqsError` |
+| `openssl` | OpenSSL | raises `JWT::PQ::BackendError`, saying what is missing |
+| anything else | liboqs, with a warning when jwt-pq is required | raises `JWT::PQ::LiboqsError` |
+
+The backend is loaded at the first ML-DSA operation, not when the gem is required, so those errors are
+raised there. `LiboqsError` is a `BackendError`, so one `rescue` covers both.
+
+`JWT::PQ.seed_keygen_available?` can be false on either backend: see [Keys from a seed](#keys-from-a-seed).
+`JWT::PQ.reset_handles!` is a no-op on OpenSSL. See SECURITY.md for what `destroy!` can wipe on each backend.
+
+### Performance by backend
+
+`JWT.encode` / `JWT.decode` on an Apple M4 Max, Ruby 4.0, liboqs 0.16.0 and OpenSSL 4.1, single-threaded:
+
+| Algorithm | Sign, liboqs | Sign, OpenSSL | Verify, liboqs | Verify, OpenSSL |
+|---|---|---|---|---|
+| ML-DSA-44 | 19,048 ops/s | 5,012 ops/s | 34,283 ops/s | 19,932 ops/s |
+| ML-DSA-65 | 12,716 ops/s | 3,125 ops/s | 23,321 ops/s | 13,676 ops/s |
+| ML-DSA-87 | 9,264 ops/s | 2,645 ops/s | 14,632 ops/s | 8,946 ops/s |
+
+This machine is much faster than the one behind the table in [Performance](#performance), so compare the
+two backends within this table, not these numbers with those. Rerun on your hardware with
+`JWT_PQ_BACKEND=openssl bundle exec ruby bench/sign_throughput.rb` (and `bench/verify_throughput.rb`); each
+prints the backend it measured.
 
 ## Specification tracking
 

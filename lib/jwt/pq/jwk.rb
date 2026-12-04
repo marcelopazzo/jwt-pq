@@ -243,9 +243,10 @@ module JWT
 
       # @api private
       def self.key_from_seed(alg, pub_bytes, seed)
-        unless MlDsa.new(alg).seed_keypair_available?
-          raise KeyError, "Cannot import this #{alg} private JWK: the loaded liboqs cannot derive keys " \
-                          "from the RFC 9964 seed 'priv' (use the liboqs bundled with jwt-pq)"
+        ml_dsa = Backend.ml_dsa(alg)
+        unless ml_dsa.seed_keypair_available?
+          raise KeyError, "Cannot import this #{alg} private JWK from its RFC 9964 seed 'priv': " \
+                          "#{ml_dsa.seed_keygen_unavailable_reason}"
         end
 
         key = Key.from_seed(alg, seed)
@@ -302,12 +303,12 @@ module JWT
       end
 
       def missing_seed_message
+        ml_dsa = Backend.ml_dsa(@key.algorithm)
         reason =
-          if MlDsa.new(@key.algorithm).seed_keypair_available?
+          if ml_dsa.seed_keypair_available?
             "it was built from an expanded private key, for example from a PEM"
           else
-            "the loaded liboqs cannot derive keys from a seed, so keys it generates have none; " \
-              "use the liboqs bundled with jwt-pq"
+            "#{ml_dsa.seed_keygen_unavailable_reason}, so keys generated here have none"
           end
         "This #{@key.algorithm} key has no seed (#{reason}), so it cannot be exported as an " \
           "RFC 9964 private JWK. Keep it in PEM form, or generate a new key."

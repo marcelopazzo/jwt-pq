@@ -19,5 +19,5 @@ Gemfile.lock
 node_modules/
 /interop_out/
 
-# Lockfiles for the ruby-jwt version gemfiles are resolved in CI.
+# Lockfiles for the gemfiles/ variants are resolved in CI.
 /gemfiles/*.lock

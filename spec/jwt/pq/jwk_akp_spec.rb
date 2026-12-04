@@ -109,6 +109,15 @@ RSpec.describe JWT::PQ::JWK::AKP do
       expect { jwk.export(include_private: true) }.to raise_error(JWT::JWKError, /not an RFC 9964 seed/)
     end
 
+    it "raises BackendError, not a verification failure, when no ML-DSA backend can be used" do
+      token = JWT.encode({ "sub" => "x" }, key, "ML-DSA-65", { kid: key.jwk_thumbprint })
+      set = JWT::JWK::Set.new(roundtrip(keys: [JWT::PQ::JWK.new(key).export]))
+      allow(JWT::PQ::Backend).to receive(:ml_dsa).and_raise(JWT::PQ::BackendError, "No ML-DSA backend is available")
+
+      expect { JWT.decode(token, nil, true, algorithms: ["ML-DSA-65"], jwks: set) }
+        .to raise_error(JWT::PQ::BackendError, /No ML-DSA backend/)
+    end
+
     it "lets ruby-jwt move past a malformed JWK to the right key" do
       bad = JWT::JWK.import({ "kty" => "AKP", "alg" => "ML-DSA-65", "pub" => "AAAA", "kid" => "bad" })
 

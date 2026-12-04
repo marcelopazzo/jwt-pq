@@ -296,7 +296,7 @@ RSpec.describe JWT::PQ::JWK do
     end
 
     it "raises KeyError, not LiboqsError, for a seed priv when seeded keygen is unavailable" do
-      allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, *args|
+      allow(JWT::PQ::Backend).to receive(:ml_dsa).and_wrap_original do |original, *args|
         original.call(*args).tap { |m| allow(m).to receive(:seed_keypair_available?).and_return(false) }
       end
       jwk = rfc_examples.first.merge("priv" => zero_seed_priv)
@@ -344,37 +344,29 @@ RSpec.describe JWT::PQ::JWK do
         expect(key.verify("m", restored.sign("m"))).to be true
       end
 
-      it "rejects one whose pub belongs to another key, without signing with it" do
+      it "rejects one whose pub belongs to another key by rho, before the backend checks it" do
         other = JWT::PQ::Key.generate(:ml_dsa_65)
         mixed = legacy.merge(pub: Base64.urlsafe_encode64(other.public_key, padding: false))
-        signed = false
-        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
-          original.call(**kwargs).tap { |k| allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) }) }
-        end
+        checked = watch_backend(:check_expanded_key)
 
         expect { described_class.import(mixed) }.to raise_error(JWT::PQ::KeyError, /does not match/)
-        expect(signed).to be false
+        expect(checked.call).to be false
       end
 
-      it "only checks rho, without signing, with a liboqs whose signing loop has no cap" do
+      it "only checks rho, without signing, with a liboqs whose signing loop has no cap", :liboqs do
         allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(false)
         sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
-        signed = false
-        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
-          original.call(**kwargs).tap do |k|
-            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
-          end
-        end
+        signed = watch_backend(:sign)
 
         expect(described_class.import(legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false)))).to be_private
-        expect(signed).to be false
+        expect(signed.call).to be false
         other = JWT::PQ::Key.generate(:ml_dsa_65)
         expect { described_class.import(legacy.merge(pub: Base64.urlsafe_encode64(other.public_key, padding: false))) }
           .to raise_error(JWT::PQ::KeyError, /does not match/)
       end
 
-      it "signs to check a key whose rho matches pub but whose secret part does not" do
-        skip "the loaded liboqs does not cap its signing loop" unless JWT::PQ::LibOQS.bounded_signing?
+      it "rejects a key whose rho matches pub but whose secret part does not" do
+        skip "the loaded liboqs does not cap its signing loop" if liboqs_without_signing_cap?
 
         sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
         crafted = legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false))
@@ -387,32 +379,22 @@ RSpec.describe JWT::PQ::JWK do
           .to output(/\A[^\n]*deprecated[^\n]*\n\z/).to_stderr
       end
 
-      it "destroys the half-built key and reports a key that liboqs cannot sign with as KeyError" do
-        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # sign is stubbed below
-        built = nil
-        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
-          built = original.call(**kwargs)
-          allow(built).to receive(:sign).and_raise(JWT::PQ::SignatureError, "Signing failed")
-          allow(built).to receive(:destroy!).and_call_original
-          built
-        end
+      it "reports a key the backend cannot sign with as KeyError, without building a Key" do
+        jwk = legacy
+        stub_backend(:check_expanded_key) { raise JWT::PQ::SignatureError, "Signing failed" }
+        allow(JWT::PQ::Key).to receive(:new).and_call_original
 
-        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::KeyError, /Invalid JWK 'priv': Invalid ML-DSA-65 expanded/)
-        expect(built).to have_received(:destroy!)
+        expect { described_class.import(jwk) }.to raise_error(JWT::PQ::KeyError, /Invalid JWK 'priv': Invalid ML-DSA-65 expanded/)
+        expect(JWT::PQ::Key).not_to have_received(:new)
       end
 
-      it "lets an error that is not about the key through, after destroying the half-built key" do
-        allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # sign is stubbed below
-        built = nil
-        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
-          built = original.call(**kwargs)
-          allow(built).to receive(:sign).and_raise(JWT::PQ::LiboqsError, "boom")
-          allow(built).to receive(:destroy!).and_call_original
-          built
-        end
+      it "lets an error that is not about the key through, without building a Key" do
+        jwk = legacy
+        stub_backend(:check_expanded_key) { raise JWT::PQ::BackendError, "boom" }
+        allow(JWT::PQ::Key).to receive(:new).and_call_original
 
-        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::LiboqsError, "boom")
-        expect(built).to have_received(:destroy!)
+        expect { described_class.import(jwk) }.to raise_error(JWT::PQ::BackendError, "boom")
+        expect(JWT::PQ::Key).not_to have_received(:new)
       end
     end
 
@@ -442,7 +424,7 @@ RSpec.describe JWT::PQ::JWK do
           "a flipped bit in tr" => [true, ->(sk) { sk.dup.tap { |s| s.setbyte(70, s.getbyte(70) ^ 1) } }]
         }.each do |what, (needs_probe, corrupt)|
           it "rejects an expanded key of #{what}" do
-            skip "the loaded liboqs does not cap its signing loop, so the probe does not run" if needs_probe && !JWT::PQ::LibOQS.bounded_signing?
+            skip "the loaded liboqs does not cap its signing loop, so the probe does not run" if needs_probe && liboqs_without_signing_cap?
 
             expect { described_class.import(with_priv(corrupt.call(alg_key.private_key))) }
               .to raise_error(JWT::PQ::KeyError, /does not match the expanded private key/)

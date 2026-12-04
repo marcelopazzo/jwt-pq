@@ -44,6 +44,10 @@ module JWT
           return false unless verification_key.algorithm == alg
 
           verification_key.verify(data, signature)
+        rescue JWT::PQ::BackendError
+          # No usable ML-DSA backend is a problem with the host, not a bad
+          # signature: report it instead of failing verification.
+          raise
         # :nocov: — defensive rescue; Key#verify returns bool, does not raise PQ::Error in practice
         rescue JWT::PQ::Error
           false

@@ -28,14 +28,85 @@ def write_dummy_makefile
   MAKEFILE
 end
 
+# A JWT_PQ_BACKEND that names no backend is treated as liboqs, as at
+# runtime. Say so: a typo of "openssl" would otherwise build liboqs, or
+# fail asking for cmake, without a word about the variable.
+def unknown_backend_notice
+  value = ENV.fetch("JWT_PQ_BACKEND", "").strip
+  return if value.empty? || %w[liboqs openssl].include?(value.downcase)
+
+  "jwt-pq: WARNING: unknown JWT_PQ_BACKEND=#{value.inspect} (expected liboqs or openssl); treated as liboqs."
+end
+
 def use_system_libraries?
   ENV.key?("JWT_PQ_USE_SYSTEM_LIBRARIES") ||
     enable_config("system-libraries", false)
 end
 
+# JWT_PQ_BACKEND=openssl, the variable that selects the OpenSSL backend at
+# runtime, also says not to build liboqs here. Nothing else skips the
+# build: liboqs is the default backend, so without it the install fails.
+def openssl_backend_forced?
+  ENV.fetch("JWT_PQ_BACKEND", "").strip.downcase == "openssl"
+end
+
+OPENSSL_MIN_GEM_VERSION = "4.0"
+
+# Whether the OpenSSL library this Ruby links has ML-DSA. Only the
+# library matters here: the openssl gem the application loads at runtime
+# is chosen by its Gemfile, not by the install, and JWT::PQ::Backend
+# checks it then. Even the old gems that cannot import raw ML-DSA keys
+# can generate one, which is enough to see the library has it.
+def openssl_ml_dsa?
+  require "openssl"
+  !OpenSSL::PKey.generate_key("ML-DSA-44").nil?
+rescue LoadError, StandardError
+  false
+end
+
+# Whether the openssl gem this Ruby loads now can do the whole round trip
+# jwt-pq needs (raw key import), as JWT::PQ::OpenSSLMlDsa.supported? does.
+def openssl_gem_ready?
+  require "openssl"
+  key = OpenSSL::PKey.generate_key("ML-DSA-44")
+  imported = OpenSSL::PKey.new_raw_private_key("ML-DSA-44", key.raw_private_key)
+  public_key = OpenSSL::PKey.new_raw_public_key("ML-DSA-44", key.raw_public_key)
+  public_key.verify(nil, imported.sign(nil, "jwt-pq"), "jwt-pq")
+rescue LoadError, StandardError
+  false
+end
+
+def openssl_version
+  require "openssl"
+  OpenSSL::OPENSSL_LIBRARY_VERSION
+rescue LoadError
+  "no openssl extension"
+end
+
+def skip_build_for_openssl(reason)
+  $stdout.puts "jwt-pq: #{reason}; not building liboqs. ML-DSA will use OpenSSL (#{openssl_version})."
+  unless openssl_gem_ready?
+    $stdout.puts <<~MSG
+      jwt-pq: WARNING: the openssl gem this Ruby loads (#{OpenSSL::VERSION}) cannot import
+      raw ML-DSA keys. At runtime jwt-pq needs openssl gem #{OPENSSL_MIN_GEM_VERSION} or later
+      (Ruby 4.0 ships it). Add to your Gemfile:
+        gem "openssl", ">= #{OPENSSL_MIN_GEM_VERSION}"
+      or install cmake and reinstall jwt-pq to build liboqs.
+    MSG
+  end
+  write_dummy_makefile
+  exit 0
+end
+
 def check_cmake!
   cmake = find_executable("cmake")
   unless cmake
+    openssl_note =
+      if openssl_ml_dsa?
+        "This Ruby's OpenSSL (#{openssl_version}) has ML-DSA, so that works here."
+      else
+        "This Ruby's OpenSSL (#{openssl_version}) has no ML-DSA, so that does not work here."
+      end
     abort <<~MSG
       ERROR: cmake is required to compile liboqs for jwt-pq.
 
@@ -43,8 +114,14 @@ def check_cmake!
         macOS:  brew install cmake
         Ubuntu: sudo apt-get install cmake
 
-      Alternatively, install liboqs manually and use:
-        gem install jwt-pq -- --use-system-libraries
+      Alternatively:
+      - install liboqs yourself and use
+          gem install jwt-pq -- --use-system-libraries
+      - or use the ML-DSA in OpenSSL 3.5+ instead of liboqs: set
+          JWT_PQ_BACKEND=openssl
+        for this install and at runtime (needs the openssl gem
+        #{OPENSSL_MIN_GEM_VERSION} or later).
+        #{openssl_note}
     MSG
   end
   cmake
@@ -175,6 +252,16 @@ if use_system_libraries?
   exit 0
 end
 
+if openssl_backend_forced?
+  unless openssl_ml_dsa?
+    abort "ERROR: JWT_PQ_BACKEND=openssl was given, but this Ruby's OpenSSL " \
+          "(#{openssl_version}) has no ML-DSA, so jwt-pq would have no backend. OpenSSL 3.5 or later is needed."
+  end
+
+  skip_build_for_openssl("JWT_PQ_BACKEND=openssl given")
+end
+
+$stdout.puts unknown_backend_notice if unknown_backend_notice
 check_cmake!
 
 Dir.mktmpdir("jwt-pq-build") do |tmp_dir|

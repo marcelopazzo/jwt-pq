@@ -95,6 +95,66 @@ jobs:
       - name: Run tests
         run: bundle exec rspec
 
+  openssl:
+    # The OpenSSL 3.5+ backend (#14), and installing without cmake (#86).
+    # The official ruby:*-trixie images link Ruby against Debian's
+    # OpenSSL 3.5 and ship a compiler (pqc_asn1 still needs one) but no
+    # cmake, so liboqs is never built here: JWT_PQ_BACKEND=openssl skips
+    # the build and selects OpenSSL at runtime. The backend also needs openssl
+    # gem 4.0+: Ruby 4.0 ships it, older Rubies get it from
+    # gemfiles/openssl.gemfile, as an application would from its Gemfile.
+    name: OpenSSL backend (Ruby ${{ matrix.ruby }}, trixie)
+    runs-on: ubuntu-24.04
+    container: ruby:${{ matrix.ruby }}-trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ruby: "3.4"
+            gemfile: gemfiles/openssl.gemfile
+          - ruby: "4.0"
+            gemfile: Gemfile
+    env:
+      JWT_PQ_BACKEND: openssl
+      # Relative to the workspace, where the bundler steps run: in a
+      # container job github.workspace is the host path.
+      BUNDLE_GEMFILE: ${{ matrix.gemfile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check there is no cmake
+        run: "! command -v cmake"
+
+      - name: Install dependencies
+        run: bundle install --jobs 4
+
+      - name: Run tests on the OpenSSL backend
+        run: bundle exec rspec
+
+      - name: Build the gem
+        run: |
+          # The container runs as root over a workspace the runner owns;
+          # without this, the gemspec's git ls-files lists nothing.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gem build jwt-pq.gemspec
+          gem spec jwt-pq-*.gem files | grep -q "lib/jwt/pq/openssl_ml_dsa.rb"
+
+      - name: Installing without cmake and without JWT_PQ_BACKEND fails, naming the option
+        run: |
+          # liboqs is the default backend: nothing but the variable skips it.
+          if env -u JWT_PQ_BACKEND gem install jwt-pq-*.gem > install.log 2>&1; then
+            cat install.log; echo "expected the install to fail without cmake"; exit 1
+          fi
+          grep -rq "JWT_PQ_BACKEND=openssl" install.log "$(gem env gemdir)/extensions" || { cat install.log; exit 1; }
+
+      - name: Install the built gem without cmake (JWT_PQ_BACKEND=openssl)
+        run: gem install jwt-pq-*.gem
+
+      - name: Smoke test on the OpenSSL backend
+        run: |
+          cd /tmp && ruby -e 'require "jwt/pq"; abort "backend: #{JWT::PQ.backend}" unless JWT::PQ.backend == :openssl' \
+            && ruby "$GITHUB_WORKSPACE/bin/smoke.rb"
+
   smoke:
     name: Smoke test
     runs-on: ubuntu-24.04

@@ -172,7 +172,7 @@ RSpec.describe "JWT::PQ::Key concurrency" do
   end
 
   describe "MlDsa.reset_handles!" do
-    it "clears cached handles and the next call rebuilds them" do
+    it "clears cached handles and the next call rebuilds them", :liboqs do
       JWT::PQ::MlDsa.sign_handle("ML-DSA-65") # warm cache
       JWT::PQ::MlDsa.reset_handles!
 

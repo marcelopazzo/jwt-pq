@@ -63,6 +63,10 @@ module JWT
         @verify_handles_mutex.synchronize { @verify_handles.clear }
       end
 
+      def self.backend_name
+        :liboqs
+      end
+
       attr_reader :algorithm
 
       def initialize(algorithm)
@@ -100,6 +104,11 @@ module JWT
         !LibOQS.seed_keypair_function(@algorithm).nil?
       end
 
+      # Why keys cannot be derived from a seed here, for error messages.
+      def seed_keygen_unavailable_reason
+        "the loaded liboqs cannot derive keys from a seed (use the liboqs bundled with jwt-pq)"
+      end
+
       # Derive the keypair for a 32-byte seed (FIPS 204
       # ML-DSA.KeyGen_internal). Deterministic: the same seed always gives
       # the same keypair.
@@ -125,6 +134,23 @@ module JWT
       ensure
         seed_buf&.clear
         sk&.clear
+      end
+
+      # Message signed and verified to check an expanded private key.
+      PROBE_MESSAGE = "jwt-pq private/public key consistency check"
+
+      # Whether the expanded `private_key` belongs to `public_key`, by
+      # signing a probe message and verifying it. Only with a liboqs that
+      # caps its signing loop ({LibOQS.bounded_signing?}): with an older
+      # one a crafted key could keep the probe signing forever, so this
+      # returns nil (not checked).
+      #
+      # @return [Boolean, nil]
+      # @raise [SignatureError] if liboqs cannot sign with the key.
+      def check_expanded_key(public_key, private_key)
+        return nil unless LibOQS.bounded_signing?
+
+        verify(PROBE_MESSAGE, sign(PROBE_MESSAGE, private_key), public_key)
       end
 
       # Sign a message with a secret key.
@@ -181,6 +207,12 @@ module JWT
         status == LibOQS::OQS_SUCCESS
       end
 
+      # Build the per-key handle {Key} keeps for its lifetime: FFI
+      # buffers holding the public and (when present) private key.
+      def load_key(public_key, private_key)
+        KeyHandle.new(self, public_key, private_key)
+      end
+
       # Key sizes for this algorithm
       def public_key_size
         @sizes[:public_key]
@@ -210,6 +242,50 @@ module JWT
         raise KeyError,
               "Invalid #{type} size for #{@algorithm}: " \
               "expected #{expected} bytes, got #{key.bytesize}"
+      end
+
+      # One key's FFI buffers, allocated eagerly at construction:
+      # `@var ||= ...` is not atomic under MRI, so lazy allocation could
+      # leave two unzeroed copies of the secret key behind. Each handle
+      # holds exactly one copy of each buffer for its lifetime.
+      #
+      # A GC finalizer zeros the secret-key buffer before FFI releases it,
+      # so a forgotten {Key#destroy!} cannot leak key bytes to the
+      # allocator. The finalizer closes over the buffer only, not the
+      # handle, so it does not pin the handle from GC.
+      class KeyHandle
+        def self.finalizer_for(sk_buffer)
+          proc { sk_buffer.clear }
+        end
+        private_class_method :finalizer_for
+
+        def initialize(ml_dsa, public_key, private_key)
+          @ml_dsa = ml_dsa
+          @pk_buffer = FFI::MemoryPointer.new(:uint8, public_key.bytesize).put_bytes(0, public_key) if public_key
+          return unless private_key
+
+          @sk_buffer = FFI::MemoryPointer.new(:uint8, private_key.bytesize).put_bytes(0, private_key)
+          ObjectSpace.define_finalizer(self, self.class.send(:finalizer_for, @sk_buffer))
+        end
+
+        def private?
+          !@sk_buffer.nil?
+        end
+
+        def sign(message)
+          raise KeyError, "Private key not available — cannot sign" unless @sk_buffer
+
+          @ml_dsa.sign_with_sk_buffer(message, @sk_buffer)
+        end
+
+        def verify(message, signature)
+          @ml_dsa.verify_with_pk_buffer(message, signature, @pk_buffer)
+        end
+
+        def clear_private!
+          @sk_buffer&.clear
+          @sk_buffer = nil
+        end
       end
     end
   end

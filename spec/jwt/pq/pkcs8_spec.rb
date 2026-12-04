@@ -81,32 +81,22 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         expect(JWT::PQ::Key.from_pem_pair(public_pem: key.to_pem, private_pem: pem).private_key).to eq(key.private_key)
       end
 
-      it "rejects the public PEM of another key before signing with the expanded key" do
+      it "rejects the public PEM of another key by rho, before the backend checks the expanded key" do
         other = JWT::PQ::Key.generate(alg)
         pem = pem_of(build_doc(alg, builder.tlv(0x04, key.private_key)))
-        signed = false
-        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
-          original.call(**kwargs).tap do |k|
-            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
-          end
-        end
+        checked = watch_backend(:check_expanded_key)
 
         expect { JWT::PQ::Key.from_pem_pair(public_pem: other.to_pem, private_pem: pem) }
           .to raise_error(JWT::PQ::KeyMismatchError)
-        expect(signed).to be false
+        expect(checked.call).to be false
       end
 
-      it "only checks rho, without signing, with a liboqs whose signing loop has no cap" do
+      it "only checks rho, without signing, with a liboqs whose signing loop has no cap", :liboqs do
         allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(false)
-        signed = false
-        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
-          original.call(**kwargs).tap do |k|
-            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
-          end
-        end
+        signed = watch_backend(:sign)
 
         expect(JWT::PQ::Key.from_pem(seedless(key).private_to_pem).private_key).to eq(key.private_key)
-        expect(signed).to be false
+        expect(signed.call).to be false
       end
 
       it "rejects a public key that does not match the private key" do
@@ -140,7 +130,7 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         expect { JWT::PQ::Key.from_pem(restored.private_to_pem) }.not_to output.to_stderr
       end
 
-      context "when the loaded liboqs cannot derive keys from a seed", :seed_keygen do
+      context "when the backend cannot derive keys from a seed", :seed_keygen do
         let!(:key) { JWT::PQ::Key.generate(alg) } # built with a seed, before the stub
         let(:seed_pem) { key.private_to_pem }
         let(:both_pem) do
@@ -148,7 +138,7 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         end
 
         before do
-          allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, *args|
+          allow(JWT::PQ::Backend).to receive(:ml_dsa).and_wrap_original do |original, *args|
             original.call(*args).tap { |m| allow(m).to receive(:seed_keypair_available?).and_return(false) }
           end
         end
@@ -179,8 +169,8 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         end
 
         it "rejects a both-form PEM whose expanded key is corrupt" do
-          # The flipped bit keeps rho, so only the probe signature catches it.
-          skip "the loaded liboqs does not cap its signing loop" unless JWT::PQ::LibOQS.bounded_signing?
+          # The flipped bit keeps rho, so only the backend's check catches it.
+          skip "the loaded liboqs does not cap its signing loop" if liboqs_without_signing_cap?
 
           sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
           corrupt = pem_of(build_doc(alg, builder.tlv(0x30, builder.tlv(0x04, key.seed) + builder.tlv(0x04, sk))))
@@ -329,12 +319,11 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
     end
 
     it "lets errors that are not about the key material through" do
-      allow(JWT::PQ::LibOQS).to receive(:bounded_signing?).and_return(true) # verify is stubbed below
-      allow(JWT::PQ::MlDsa).to receive(:new).and_wrap_original do |original, *args|
-        original.call(*args).tap { |m| allow(m).to receive(:verify).and_raise(JWT::PQ::LiboqsError, "boom") }
+      allow(JWT::PQ::Backend).to receive(:ml_dsa).and_wrap_original do |original, *args|
+        original.call(*args).tap { |m| allow(m).to receive(:check_expanded_key).and_raise(JWT::PQ::BackendError, "boom") }
       end
 
-      expect { JWT::PQ::Key.from_pem(seedless(key).private_to_pem) }.to raise_error(JWT::PQ::LiboqsError, "boom")
+      expect { JWT::PQ::Key.from_pem(seedless(key).private_to_pem) }.to raise_error(JWT::PQ::BackendError, "boom")
     end
 
     it "rejects many BEGIN markers without an END in linear time" do

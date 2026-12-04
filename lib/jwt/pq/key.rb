@@ -86,13 +86,13 @@ module JWT
       # @raise [KeyError] if a key's byte size does not match the algorithm.
       def initialize(algorithm:, public_key:, private_key: nil)
         @algorithm = resolve_algorithm(algorithm)
-        @ml_dsa = MlDsa.new(@algorithm)
+        @ml_dsa = Backend.ml_dsa(@algorithm)
         @public_key = public_key
         @private_key = private_key
         @op_mutex = Mutex.new
 
         validate!
-        init_ffi_buffers!
+        @handle = @ml_dsa.load_key(@public_key, @private_key)
       end
 
       # Generate a new keypair for the given algorithm.
@@ -108,7 +108,7 @@ module JWT
       # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
       def self.generate(algorithm)
         alg_name = resolve_algorithm(algorithm)
-        ml_dsa = MlDsa.new(alg_name)
+        ml_dsa = Backend.ml_dsa(alg_name)
         unless ml_dsa.seed_keypair_available?
           pk, sk = ml_dsa.keypair
           return new(algorithm: alg_name, public_key: pk, private_key: sk)
@@ -131,9 +131,11 @@ module JWT
       # for the JWK `priv` member and RFC 9881 recommends it in PKCS#8;
       # {JWK} and {#private_to_pem} write it.
       #
-      # Needs the liboqs bundled with jwt-pq: seeded key generation is not
-      # in liboqs's public API, and jwt-pq binds the internal function of
-      # the liboqs version it builds.
+      # On liboqs this needs the library bundled with jwt-pq: seeded key
+      # generation is not in liboqs's public API, and jwt-pq binds the
+      # internal function of the liboqs version it builds. The OpenSSL
+      # backend derives keys through OpenSSL's seed-only PKCS#8 import.
+      # See {JWT::PQ.seed_keygen_available?}.
       #
       # @example
       #   seed = SecureRandom.random_bytes(32)   # store this securely
@@ -147,10 +149,11 @@ module JWT
       # @return [Key] a full keypair; {#seed} returns the seed.
       # @raise [KeyError] if the seed is not a 32-byte String.
       # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
-      # @raise [LiboqsError] if the loaded liboqs cannot derive keys from a seed.
+      # @raise [BackendError] if the backend cannot derive keys from a seed
+      #   (a {LiboqsError} on liboqs). Check {JWT::PQ.seed_keygen_available?}.
       def self.from_seed(algorithm, seed)
         alg_name = resolve_algorithm(algorithm)
-        pk, sk = MlDsa.new(alg_name).keypair_from_seed(seed)
+        pk, sk = Backend.ml_dsa(alg_name).keypair_from_seed(seed)
         key = new(algorithm: alg_name, public_key: pk, private_key: sk)
         key.send(:attach_seed, unshared_copy(seed))
         key
@@ -175,12 +178,10 @@ module JWT
       # @param data [String] message bytes to sign.
       # @return [String] raw signature bytes.
       # @raise [KeyError] if this key has no private component.
-      # @raise [SignatureError] if liboqs reports a signing failure.
+      # @raise [SignatureError] if the backend reports a signing failure.
       def sign(data)
         @op_mutex.synchronize do
-          raise KeyError, "Private key not available — cannot sign" unless @sk_buffer
-
-          @ml_dsa.sign_with_sk_buffer(data, @sk_buffer)
+          @handle.sign(data)
         end
       end
 
@@ -194,7 +195,7 @@ module JWT
       # @return [Boolean] true if the signature is valid, false otherwise.
       def verify(data, signature)
         @op_mutex.synchronize do
-          @ml_dsa.verify_with_pk_buffer(data, signature, @pk_buffer)
+          @handle.verify(data, signature)
         end
       end
 
@@ -229,8 +230,7 @@ module JWT
           @private_key = nil
           wipe!(@seed)
           @seed = nil
-          @sk_buffer&.clear
-          @sk_buffer = nil
+          @handle.clear_private!
         end
         true
       end
@@ -442,7 +442,7 @@ module JWT
       # @api private
       def self.from_pkcs8_seed(contents, public_key)
         alg = contents.algorithm
-        return from_pkcs8_without_seed_keygen(contents, public_key) unless MlDsa.new(alg).seed_keypair_available?
+        return from_pkcs8_without_seed_keygen(contents, public_key) unless Backend.ml_dsa(alg).seed_keypair_available?
 
         key = from_seed(alg, contents.seed)
         if contents.expanded_key && !same_bytes?(key.private_key, contents.expanded_key)
@@ -458,13 +458,13 @@ module JWT
 
       # @api private
       #
-      # The loaded liboqs cannot expand the seed. The both form also
+      # The backend cannot expand the seed. The both form also
       # carries the expanded key, which is usable on its own.
       def self.from_pkcs8_without_seed_keygen(contents, public_key)
         alg = contents.algorithm
         return from_expanded_key(alg, public_key, contents.expanded_key) if contents.expanded_key && public_key
 
-        reason = "it holds a seed, and the loaded liboqs cannot derive keys from one (use the liboqs bundled with jwt-pq)"
+        reason = "it holds a seed, and #{Backend.ml_dsa(alg).seed_keygen_unavailable_reason}"
         reason += ". Its expanded key can be used instead: pass the public key too, with from_pem_pair" if contents.expanded_key
         raise KeyError, "Cannot load this #{alg} private PEM: #{reason}"
       end
@@ -480,33 +480,50 @@ module JWT
       #
       # Build a Key from an expanded private key that was not derived
       # here, and check that it belongs to `public_key`. First without
-      # signing: an expanded ML-DSA key starts with rho, the first 32
+      # the backend: an expanded ML-DSA key starts with rho, the first 32
       # bytes of its public key (FIPS 204 Algorithms 22 and 24), which
-      # rejects random bytes and the key of another public key. Then by
-      # signing a probe message and verifying it with `public_key`, which
-      # catches the rest, but only with a liboqs that caps its signing
-      # loop ({LibOQS.bounded_signing?}): with an older one, a crafted key
-      # whose rho matches could keep the probe signing forever, so the
-      # check stops at rho there. Signing with such a key later can still
-      # loop: private keys must come from a trusted source (see
-      # SECURITY.md).
+      # rejects random bytes and the key of another public key. Then with
+      # the backend's check, which catches the rest:
+      #
+      # - OpenSSL validates the expanded key on import and derives its
+      #   public key, which is compared in full.
+      # - liboqs signs a probe message and verifies it with `public_key`,
+      #   but only when it caps its signing loop
+      #   ({LibOQS.bounded_signing?}). With an older liboqs, a crafted key
+      #   whose rho matches could keep the probe signing forever, so the
+      #   check stops at rho, and signing with such a key later can still
+      #   loop: private keys must come from a trusted source (see
+      #   SECURITY.md).
       def self.from_expanded_key(alg, public_key, private_key)
-        key = new(algorithm: alg, public_key: public_key, private_key: private_key)
-        raise KeyMismatchError, "The public key does not match the expanded private key" unless OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+        check_sizes!(alg, public_key, private_key)
+        rho_matches = OpenSSL.fixed_length_secure_compare(private_key.byteslice(0, 32), public_key.byteslice(0, 32))
+        # check_expanded_key returns nil when the backend cannot check
+        # safely, which leaves rho as the only check.
+        consistent = rho_matches && Backend.ml_dsa(alg).check_expanded_key(public_key, private_key) != false
+        raise KeyMismatchError, "The public key does not match the expanded private key" unless consistent
 
-        return key unless LibOQS.bounded_signing?
-
-        probe = "jwt-pq private/public key consistency check"
-        return key if MlDsa.new(alg).verify(probe, key.sign(probe), public_key)
-
-        raise KeyMismatchError, "The public key does not match the expanded private key"
-      rescue StandardError => e
-        key&.destroy!
+        new(algorithm: alg, public_key: public_key, private_key: private_key)
+      rescue SignatureError => e
         # A probe that liboqs refuses to sign means bad key material; any
         # other error (a missing library, for one) is not about the key.
-        raise unless e.is_a?(SignatureError)
-
         raise KeyError, "Invalid #{alg} expanded private key: #{e.message}"
+      end
+
+      # @api private
+      #
+      # Raise KeyError unless the keys have the sizes of `algorithm`.
+      def self.check_sizes!(algorithm, public_key, private_key)
+        sizes = MlDsa::ALGORITHMS.fetch(algorithm)
+        if public_key.bytesize != sizes[:public_key]
+          raise KeyError,
+                "Invalid public key size for #{algorithm}: " \
+                "expected #{sizes[:public_key]}, got #{public_key.bytesize}"
+        end
+        return if private_key.nil? || private_key.bytesize == sizes[:secret_key]
+
+        raise KeyError,
+              "Invalid private key size for #{algorithm}: " \
+              "expected #{sizes[:secret_key]}, got #{private_key.bytesize}"
       end
 
       # @api private
@@ -535,17 +552,6 @@ module JWT
 
       # @api private
       #
-      # Build a GC finalizer that zeros the given FFI buffer before it is
-      # freed. Defined at the class level so the returned proc closes over
-      # the buffer only — capturing `self` would keep the Key alive forever
-      # and the finalizer would never run. Calling `.clear` on an already
-      # zeroed buffer (after an explicit {#destroy!}) is a safe no-op.
-      private_class_method def self.finalizer_for(sk_buffer)
-        proc { sk_buffer.clear }
-      end
-
-      # @api private
-      #
       # A binary copy of `bytes` in its own newly allocated buffer. `dup`
       # and `String#b` may share the source's buffer (copy on write), and
       # then wiping one String moves it to a new buffer instead of zeroing
@@ -558,7 +564,7 @@ module JWT
 
       # @api private
       #
-      # Like {.finalizer_for}, for the seed String: zeroes it before the
+      # A GC finalizer for the seed String: zeroes it before the
       # String's memory is released if {#destroy!} was never called.
       private_class_method def self.seed_finalizer_for(seed)
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
@@ -570,28 +576,6 @@ module JWT
                            :from_expanded_key, :same_bytes?, :warn_legacy_pem
 
       private
-
-      # Allocate and populate the FFI buffers for the public key and (when
-      # present) the private key. Done eagerly at construction time to
-      # avoid a thread-safety race on lazy initialization: `@var ||= ...`
-      # is not atomic under MRI, so two threads concurrently calling
-      # {#sign} on a fresh key could each allocate separate
-      # FFI::MemoryPointers holding a copy of the secret key; the loser's
-      # copy then lingers in memory until GC, unzeroed. Eager init makes
-      # each Key hold exactly one copy of each key buffer for its lifetime.
-      #
-      # A GC finalizer zeros `@sk_buffer` before FFI releases its memory,
-      # so a forgotten {#destroy!} cannot leak secret key bytes to the
-      # allocator. {#destroy!} remains the preferred explicit path; the
-      # finalizer is a last-resort safety net. The finalizer closes over
-      # the buffer only — not `self` — so it does not pin the Key from GC.
-      def init_ffi_buffers!
-        @pk_buffer = FFI::MemoryPointer.new(:uint8, @public_key.bytesize).put_bytes(0, @public_key)
-        return unless @private_key
-
-        @sk_buffer = FFI::MemoryPointer.new(:uint8, @private_key.bytesize).put_bytes(0, @private_key)
-        ObjectSpace.define_finalizer(self, self.class.send(:finalizer_for, @sk_buffer))
-      end
 
       def resolve_algorithm(algorithm)
         self.class.send(:resolve_algorithm, algorithm)
@@ -630,21 +614,7 @@ module JWT
       end
 
       def validate!
-        expected_pk = @ml_dsa.public_key_size
-        if @public_key.bytesize != expected_pk
-          raise KeyError,
-                "Invalid public key size for #{@algorithm}: " \
-                "expected #{expected_pk}, got #{@public_key.bytesize}"
-        end
-
-        return unless @private_key
-
-        expected_sk = @ml_dsa.secret_key_size
-        return if @private_key.bytesize == expected_sk
-
-        raise KeyError,
-              "Invalid private key size for #{@algorithm}: " \
-              "expected #{expected_sk}, got #{@private_key.bytesize}"
+        self.class.check_sizes!(@algorithm, @public_key, @private_key)
       end
     end
   end
