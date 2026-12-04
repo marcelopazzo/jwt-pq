@@ -206,6 +206,10 @@ RSpec.describe JWT::PQ::JWK::AKP do
         expect(jwk).not_to be_private
         expect(jwk.export(include_private: true)).not_to have_key(:priv)
         expect(JWT::JWK::Set.new([jwk]).first).not_to be_private
+        expect(JWT::JWK::Set.new([jwk]).first[:priv]).to be_nil
+        expect(jwk.signing_key).to be_nil
+        expect { JWT::PQ::Algorithms::MlDsa.new("ML-DSA-65").sign(data: "x", signing_key: jwk) }
+          .to raise_error(JWT::EncodeError)
       end
     end
 

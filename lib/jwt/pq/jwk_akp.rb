@@ -59,10 +59,11 @@ module JWT
         end
 
         # @return [JWT::PQ::Key, nil] the private key, built on first use,
-        #   or nil for a public JWK.
+        #   or nil for a public JWK or once that key has been destroyed.
         # @raise [JWT::JWKError] if `priv` is invalid or does not match `pub`.
         def signing_key
-          return @signing_key if @signing_key
+          # A destroyed key can no longer sign.
+          return (@signing_key if @signing_key.private?) if @signing_key
           return nil unless private?
 
           KEY_LOCK.synchronize { @signing_key ||= build_key(include_private: true) }
@@ -102,7 +103,9 @@ module JWT
         def private?
           # A signing key already built or held decides: after its
           # destroy! the JWK no longer has a private key to sign with or
-          # export.
+          # export. destroy! does not reach the `priv` member of a JWK
+          # imported from a Hash, which is the caller's String: drop the
+          # JWK and the Hash too.
           return @signing_key.private? if @signing_key
 
           !self[:priv].nil?
@@ -205,7 +208,7 @@ module JWT
           @signing_key, @verify_key = other.built_keys
           # KeyBase#parameters is public only from ruby-jwt 3.2 on.
           params = other.export
-          params[:priv] = other[:priv] if other[:priv]
+          params[:priv] = other[:priv] if other[:priv] && other.private?
           params
         end
 
