@@ -161,9 +161,10 @@ module JWT
 
         attach_function function, %i[pointer pointer pointer], :int
         [algorithm, SeedKeypairSelfTest.pass?(self, algorithm, function)]
-      rescue StandardError
-        # Not exported (FFI::NotFoundError), or the self-test itself failed:
-        # leave the function unused rather than fail to load the library.
+      rescue FFI::NotFoundError, StandardError
+        # Not exported (FFI::NotFoundError, which is a LoadError), or the
+        # self-test itself raised: leave the function unused rather than
+        # fail to load the library.
         [algorithm, false]
       end.freeze
 
