@@ -89,8 +89,14 @@ private_pem = key.private_to_pem   # store this in your secret manager
 ```
 
 Load it at boot with `JWT::PQ::Key.from_pem(private_pem)`. The private PEM
-is in a jwt-pq-specific encoding for now, so treat it as readable by
-jwt-pq only (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md), "Known divergences").
+is a standard RFC 9881 PKCS#8 document holding the key's 32-byte seed, so
+OpenSSL 3.5 and later can read it too. Loading a seed needs seeded key
+generation, which the liboqs bundled with jwt-pq provides once its
+load-time self-test passes; check `JWT::PQ.seed_keygen_available?`,
+especially with a system or `OQS_LIB` liboqs.
+If you stored a private PEM with
+jwt-pq 0.7 or earlier, it still loads (with a deprecation warning);
+re-export it with `private_to_pem` and store the new PEM.
 
 ### 2. Publish the public key next to your current one
 
