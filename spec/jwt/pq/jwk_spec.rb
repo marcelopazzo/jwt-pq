@@ -365,7 +365,7 @@ RSpec.describe JWT::PQ::JWK do
           built
         end
 
-        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::KeyError, /Invalid ML-DSA-65 expanded/)
+        expect { described_class.import(legacy) }.to raise_error(JWT::PQ::KeyError, /Invalid JWK 'priv': Invalid ML-DSA-65 expanded/)
         expect(built).to have_received(:destroy!)
       end
 

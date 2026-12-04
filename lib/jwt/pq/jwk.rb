@@ -259,10 +259,14 @@ module JWT
       end
       private_class_method :key_from_seed
 
+      # The expanded key is not derived here: Key.from_expanded_key checks
+      # it against `pub` with a probe signature. Errors name the JWK member.
       def self.key_from_expanded(alg, pub_bytes, priv_bytes)
         Key.send(:from_expanded_key, alg, pub_bytes, priv_bytes)
       rescue KeyMismatchError
         raise KeyMismatchError, "JWK 'pub' does not match the expanded private key in 'priv'"
+      rescue KeyError => e
+        raise KeyError, "Invalid JWK 'priv': #{e.message}"
       end
       private_class_method :key_from_expanded
 
