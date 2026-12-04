@@ -31,6 +31,9 @@ module JWT
       #   public JWK is about 1.8–3.5 KB of JSON, so 1 MB already allows
       #   roughly 295 ML-DSA-87 keys.
       # - Read/open timeouts default to 5 seconds.
+      # - Members are imported as public keys: a `priv` in the document is
+      #   ignored, so a private key from the remote party is never
+      #   imported or signed with.
       # - Failures raise {JWKSFetchError}; parse errors on the fetched body
       #   surface as {KeyError} from {JWKSet.import}.
       # - A failed refresh does not fall back to the expired set unless
@@ -267,7 +270,8 @@ module JWT
             revalidated(key, existing, cache_ttl) ||
               refresh(key, uri, nil, cache_ttl, timeout, open_timeout, max_body_bytes)
           else
-            jwks = JWKSet.import(result[:body], strict: key.last)
+            # A remote JWKS holds public keys: any priv is ignored.
+            jwks = JWKSet.import(result[:body], strict: key.last, public_only: true)
             @mutex.synchronize do
               @cache[key] = CacheEntry.new(jwks, result[:etag], now, nil)
             end

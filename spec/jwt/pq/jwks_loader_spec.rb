@@ -164,6 +164,17 @@ RSpec.describe JWT::PQ::JWKSet::Loader do
       expect(set[key.jwk_thumbprint]).not_to be_nil
     end
 
+    it "imports members as public keys, ignoring any priv, without signing with it" do
+      private_member = JWT::PQ::JWK.new(key).export.merge(priv: Base64.urlsafe_encode64(key.private_key, padding: false))
+      stub_http(ok(body: JSON.generate(keys: [private_member])))
+      allow(JWT::PQ::Key).to receive(:new).and_call_original
+
+      set = loader.fetch(url)
+
+      expect(set[key.jwk_thumbprint]).not_to be_private
+      expect(JWT::PQ::Key).not_to have_received(:new).with(hash_including(:private_key))
+    end
+
     it "forwards strict: to JWKSet.import so unknown kty raises" do
       mixed = JSON.generate(
         keys: [{ kty: "RSA", kid: "rsa-1", n: "...", e: "AQAB" }, JWT::PQ::JWK.new(key).export]

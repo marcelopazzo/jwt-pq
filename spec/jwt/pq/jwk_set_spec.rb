@@ -167,6 +167,22 @@ RSpec.describe JWT::PQ::JWKSet do
     end
   end
 
+  describe ".import with public_only:" do
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
+    let(:private_jwks) { { "keys" => [JWT::PQ::JWK.new(key).export.transform_keys(&:to_s).merge("priv" => "!not base64!")] } }
+
+    it "ignores priv, so even a malformed one does not stop the import" do
+      set = described_class.import(private_jwks, public_only: true)
+
+      expect(set.first).not_to be_private
+      expect(set.first.public_key).to eq(key.public_key)
+    end
+
+    it "reads priv by default" do
+      expect { described_class.import(private_jwks) }.to raise_error(JWT::PQ::KeyError, /priv/)
+    end
+  end
+
   describe ".import" do
     let(:original) { described_class.new([key_a, key_b]) }
 
