@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
 ### Added
 
 - ML-DSA keys work through ruby-jwt's JWK API: `JWT::PQ::JWK::AKP` registers the RFC 9964 `AKP` key type, so `JWT::JWK.new(pq_key)`, `JWT::JWK.import(hash)`, `JWT::JWK::Set` (including sets mixed with RSA, EC and OKP keys) and `JWT.decode(..., jwks:)` accept ML-DSA keys. The default `kid` is the RFC 7638 thumbprint, a caller `kid` is kept, and the key is built on first use. Works with ruby-jwt 3.0 and later; CI covers 3.0, the locked 3.2 and the newest 3.x (#85)
 - CI runs the suite against the oldest and newest supported ruby-jwt 3.x (#85)
 - `JWT::PQ::KeyMismatchError` (a `KeyError`) for imported private keys whose seed, expanded key and public key do not belong together (#83, #84)
 - `Key.from_seed(algorithm, seed)` derives an ML-DSA key pair from its 32-byte FIPS 204 seed, and `Key#seed` returns the seed of a key created by `generate` or `from_seed` (nil for keys built from an expanded private key). Seeded key generation uses the internal function of the bundled liboqs; it is bound only for the liboqs version it was checked against, and runs a NIST known-answer self-test per parameter set each time the library loads. With a system or `OQS_LIB` library that does not export it, or a library that fails the self-test, `from_seed` raises `LiboqsError` (#82)
-- `JWT::PQ.seed_keygen_available?(algorithm = nil)` tells whether the loaded liboqs can derive keys from a seed (#82)
+- `JWT::PQ.seed_keygen_available?(algorithm = nil)` tells whether the active backend can derive keys from a seed (#82)
 - OpenSSL backend for ML-DSA, through Ruby's `openssl` extension. It needs the OpenSSL library 3.5 or later and the `openssl` gem 4.0 or later: Ruby 4.0 ships that gem, and on Ruby 3.2 to 3.4 add `gem "openssl", ">= 4.0"` to the Gemfile (the gem bundled with Ruby 3.4 generates ML-DSA keys but cannot import raw ones). liboqs stays the default, and jwt-pq uses OpenSSL only with `JWT_PQ_BACKEND=openssl`; it never switches backend on its own. A value other than `liboqs` or `openssl` warns when jwt-pq is required and uses liboqs. `JWT::PQ.backend` reports the active backend, and `JWT::PQ::BackendError` (now the superclass of `LiboqsError`) is raised when it cannot be used, saying what is missing (#14)
 - `gem install` with `JWT_PQ_BACKEND=openssl` skips the liboqs build and needs no cmake, when the OpenSSL library Ruby links has ML-DSA. It warns when the `openssl` gem the installing Ruby loads is older than 4.0. Without that variable cmake is still required, and the error now names this option (#86)
 - Specs check seeded key generation against all 75 NIST ACVP `ML-DSA-keyGen-FIPS204` vectors and the three RFC 9964 Appendix A.1 example keys, and against OpenSSL where Ruby's OpenSSL supports ML-DSA (#82)
@@ -27,12 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** private PEMs follow RFC 9881 and work with OpenSSL 3.5+ in both directions. `Key#private_to_pem` writes the `seed` form for a key with a seed, and the `expandedKey` form with a correctly encoded public key (PKCS#8 v2) for one without; jwt-pq 0.7 and earlier cannot read them. `Key.from_pem` and `Key.from_pem_pair` read the `seed`, `expandedKey` and `both` forms, check that seed, expanded key and public key agree (an expanded key without a seed by its rho and, with liboqs 0.16.0 or later, a probe signature), and still read the pre-0.8.0 format with a one-time deprecation warning. Malformed private PEMs now raise `KeyError` instead of a `PqcAsn1` error. jwt-pq reads and writes the private-key DER itself, since `pqc_asn1` 0.1.2 cannot read PKCS#8 v2 (#84)
 - **Breaking:** `JWK.import` requires strict base64url (RFC 7515 §2) for `pub` and `priv`: `=` padding, the standard `+` / `/` alphabet and embedded whitespace now raise `KeyError` (#83)
 - The Node.js interop workflow now also exchanges private JWKs with `jose` in both directions, each side deriving the same key from the other's seed and signing with it (#83)
-- `Key.generate` now draws a random seed and derives the key pair from it, so generated keys carry a `seed`. With a liboqs that cannot derive keys from a seed it falls back to liboqs's own key generation (#82)
+- `Key.generate` now draws a random seed and derives the key pair from it, so generated keys carry a `seed`. With a backend that cannot derive keys from a seed it falls back to the backend's own key generation, and the key has no `seed` (#82)
 - **Breaking:** `Key#dup` / `#clone` and `HybridKey#dup` / `#clone` now raise `TypeError`. A copy shared the original's secret-key buffer (and now its seed), so destroying either one wiped both, and garbage collecting a copy zeroed the original's key through the copied finalizer. Build an independent key instead, for example from a seed copy you wipe afterwards (`seed = key.seed; Key.from_seed(key.algorithm, seed)`), or by re-importing (#82)
 
 ### Fixed
 
 - `Key#destroy!` now overwrites the private key's bytes in place. It used `String#replace`, which gives the string a new buffer and releases the old one to the allocator without zeroing it, so the expanded private key stayed in freed memory. `HybridKey#destroy!` wipes the Ed25519 seed and key pair the same way (#82)
+
+### Dependencies
+
+- The test suite runs against `jwt-eddsa` 2.0, and against 1.x in the ruby-jwt 3.0 job. jwt-pq does not depend on `jwt-eddsa`: hybrid mode needs only the `ed25519` gem, so applications can use either major (#104, #110)
 
 ## [0.7.0] - 2026-12-03
 
@@ -244,7 +250,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.0...v0.6.1

@@ -11,7 +11,8 @@ Gem::Specification.new do |spec|
   spec.summary = "Post-quantum JWT signatures (ML-DSA / FIPS 204) for Ruby"
   spec.description = "Adds ML-DSA-44, ML-DSA-65, and ML-DSA-87 post-quantum signature " \
                      "algorithms to the ruby-jwt ecosystem, with optional hybrid " \
-                     "EdDSA + ML-DSA mode. Uses liboqs via FFI."
+                     "EdDSA + ML-DSA mode. Uses liboqs via FFI, or the ML-DSA in " \
+                     "OpenSSL 3.5+."
   spec.homepage = "https://jwt-pq.marcelopazzo.com"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.2"
