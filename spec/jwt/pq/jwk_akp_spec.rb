@@ -190,10 +190,19 @@ RSpec.describe JWT::PQ::JWK::AKP do
       expect { token.sign!(key: bad, algorithm: "ML-DSA-65") }.to raise_error(JWT::EncodeError)
     end
 
-    it "can be dumped with Marshal before its keys are built" do
+    it "can be dumped with Marshal, before or after its keys are built, and re-wrapped" do
       jwk = JWT::JWK.import(roundtrip(JWT::JWK.new(key).export))
-
+      member = JWT::JWK::Set.new([jwk]).first
       expect(Marshal.load(Marshal.dump(jwk)).export).to eq(jwk.export)
+
+      jwk.verify_key
+      restored = Marshal.load(Marshal.dump(member))
+      expect(restored.export).to eq(jwk.export)
+      expect(restored.verify_key.public_key).to eq(key.public_key)
+    end
+
+    it "refuses Marshal for a JWK whose private key cannot be rebuilt from its members" do
+      expect { Marshal.dump(JWT::JWK.new(key)) }.to raise_error(TypeError, /export it instead/)
     end
 
     it "is no longer private once its signing key is destroyed", :seed_keygen do

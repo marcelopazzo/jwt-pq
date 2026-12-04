@@ -28,18 +28,40 @@ module JWT
         # cannot be set or overridden through params or `[]=`.
         KEY_MEMBERS = %i[kty alg pub priv].freeze
 
-        # Serializes building a JWK's keys on first use, so concurrent callers
-        # all get the same Key (destroying one must not leave another in
-        # use). One lock for the class keeps JWKs free of a Mutex, which
-        # Marshal cannot dump; a build takes well under a millisecond.
-        KEY_LOCK = Mutex.new
-        private_constant :KEY_LOCK
-
         # The keys of a JWK: built on first use, or held when the JWK was
         # made from a JWT::PQ::Key. Wrappers of the same JWK (as
         # JWT::JWK::Set.new makes) share one, so a key built or destroyed
-        # through one is the key of all.
-        KeyCache = Struct.new(:signing_key, :verify_key, :held_signing_key)
+        # through one is the key of all. Its lock serializes building, so
+        # concurrent callers all get the same Key (destroying one must not
+        # leave another in use), without one JWK's build holding up others.
+        class KeyCache
+          attr_accessor :signing_key, :verify_key, :held_signing_key
+
+          def initialize
+            @lock = Mutex.new
+          end
+
+          def synchronize(&)
+            @lock.synchronize(&)
+          end
+
+          # Marshal: keys built from the members are dropped and built again
+          # after a load (a Key holds native memory and a Mutex). A key the
+          # JWK was made from, or one that was destroyed, cannot be rebuilt
+          # from the members, so such a JWK cannot be dumped.
+          def marshal_dump
+            if held_signing_key || (signing_key && !signing_key.private?)
+              raise TypeError, "An AKP JWK made from a private JWT::PQ::Key, or whose signing key was destroyed, " \
+                               "cannot be dumped; export it instead"
+            end
+
+            []
+          end
+
+          def marshal_load(_)
+            initialize
+          end
+        end
         private_constant :KeyCache
 
         # @param key [JWT::PQ::Key, Hash, JWT::JWK::KeyBase] the key, or its
@@ -63,7 +85,7 @@ module JWT
         # @return [JWT::PQ::Key] the public key, built on first use.
         # @raise [JWT::JWKError] if `pub` is not a valid key for `alg`.
         def verify_key
-          @keys.verify_key || KEY_LOCK.synchronize { @keys.verify_key ||= build_key(include_private: false) }
+          @keys.verify_key || @keys.synchronize { @keys.verify_key ||= build_key(include_private: false) }
         end
 
         # @return [JWT::PQ::Key, nil] the private key, built on first use,
@@ -75,7 +97,7 @@ module JWT
           return (built if built.private?) if built
           return nil unless private?
 
-          KEY_LOCK.synchronize { @keys.signing_key ||= build_key(include_private: true) }
+          @keys.synchronize { @keys.signing_key ||= build_key(include_private: true) }
         end
 
         # Verify with this JWK. A malformed JWK cannot have signed anything:
