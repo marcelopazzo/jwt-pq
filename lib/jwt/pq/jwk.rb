@@ -267,8 +267,10 @@ module JWT
       # catches the rest, but only with a liboqs that caps its signing
       # loop ({LibOQS.bounded_signing?}): with an older one, a crafted key
       # whose rho matches could keep the probe signing forever, so the
-      # check stops at rho there (as imports did before 0.8.0, which did
-      # not check at all).
+      # check stops at rho there. (Imports before 0.8.0 did not check at
+      # all.) Signing with such a key later can still loop: private keys
+      # must come from a trusted source, which is why JWKSet.fetch ignores
+      # `priv`.
       def self.key_from_expanded(alg, pub_bytes, priv_bytes)
         key = Key.new(algorithm: alg, public_key: pub_bytes, private_key: priv_bytes)
         unless OpenSSL.fixed_length_secure_compare(priv_bytes.byteslice(0, 32), pub_bytes.byteslice(0, 32))

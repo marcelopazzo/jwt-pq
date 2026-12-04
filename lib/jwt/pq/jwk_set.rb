@@ -166,12 +166,17 @@ module JWT
       #   `"keys"` array.
       # @param strict [Boolean] if true, unknown `kty`/`alg` members
       #   raise {KeyError} instead of being skipped. Default: false.
+      # @param public_only [Boolean] if true, ignore each member's `priv`
+      #   and import its public key only. Use it for a JWKS from another
+      #   party, which should hold public keys only: a private key from
+      #   an untrusted source is never imported, checked or signed with.
+      #   {.fetch} always passes true. Default: false.
       # @return [JWKSet] a new set with the parsed in-scope members.
       # @raise [KeyError] if `source` is not a Hash/String, if the `keys`
       #   field is missing or not an Array, if an in-scope member is
       #   malformed, or (only when `strict: true`) if any member has an
       #   unknown `kty`/`alg`.
-      def self.import(source, strict: false)
+      def self.import(source, strict: false, public_only: false)
         hash = coerce_to_hash(source)
         raise KeyError, "Expected Hash for JWKS body, got #{hash.class}" unless hash.is_a?(Hash)
 
@@ -179,14 +184,15 @@ module JWT
         raise KeyError, "Missing 'keys' in JWKS" unless hash.key?("keys")
         raise KeyError, "'keys' must be an Array" unless hash["keys"].is_a?(Array)
 
-        members = hash["keys"].filter_map { |jwk| import_member(jwk, strict: strict) }
+        members = hash["keys"].filter_map { |jwk| import_member(jwk, strict: strict, public_only: public_only) }
         new(members)
       end
 
       # @api private
-      def self.import_member(jwk, strict:)
+      def self.import_member(jwk, strict:, public_only:)
         return nil unless strict || JWT::PQ::JWK.recognized?(jwk)
 
+        jwk = jwk.reject { |name, _| name.to_s == "priv" } if public_only && jwk.is_a?(Hash)
         JWT::PQ::JWK.import(jwk)
       end
       private_class_method :import_member

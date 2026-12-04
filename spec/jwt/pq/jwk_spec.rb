@@ -374,6 +374,8 @@ RSpec.describe JWT::PQ::JWK do
       end
 
       it "signs to check a key whose rho matches pub but whose secret part does not" do
+        skip "the loaded liboqs does not cap its signing loop" unless JWT::PQ::LibOQS.bounded_signing?
+
         sk = key.private_key.dup.tap { |s| s.setbyte(200, s.getbyte(200) ^ 0x80) }
         crafted = legacy.merge(priv: Base64.urlsafe_encode64(sk, padding: false))
 
