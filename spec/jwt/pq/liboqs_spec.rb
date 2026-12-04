@@ -150,6 +150,20 @@ RSpec.describe JWT::PQ::LibOQS do
     end
   end
 
+  describe ".bounded_signing?" do
+    it "is true for liboqs 0.16.0 and later, whose signing loop has a cap" do
+      allow(described_class).to receive(:OQS_version).and_return("0.16.0", "0.17.1", "0.15.0", "0.10.1", "garbage!")
+
+      expect(Array.new(5) { described_class.bounded_signing? }).to eq([true, true, false, false, false])
+    end
+
+    it "is true for the bundled library" do
+      skip "not the bundled liboqs" unless described_class.bundled?
+
+      expect(described_class.bounded_signing?).to be true
+    end
+  end
+
   describe "seeded key generation binding" do
     it "is bound for the pinned liboqs version" do
       skip "not the bundled liboqs" unless described_class.bundled?
