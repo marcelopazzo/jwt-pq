@@ -79,6 +79,21 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         expect(JWT::PQ::Key.from_pem_pair(public_pem: key.to_pem, private_pem: pem).private_key).to eq(key.private_key)
       end
 
+      it "rejects the public PEM of another key before signing with the expanded key" do
+        other = JWT::PQ::Key.generate(alg)
+        pem = pem_of(build_doc(alg, builder.tlv(0x04, key.private_key)))
+        signed = false
+        allow(JWT::PQ::Key).to receive(:new).and_wrap_original do |original, **kwargs|
+          original.call(**kwargs).tap do |k|
+            allow(k).to(receive(:sign).and_wrap_original { |m, *a| (signed = true) && m.call(*a) })
+          end
+        end
+
+        expect { JWT::PQ::Key.from_pem_pair(public_pem: other.to_pem, private_pem: pem) }
+          .to raise_error(JWT::PQ::KeyMismatchError)
+        expect(signed).to be false
+      end
+
       it "rejects a public key that does not match the private key" do
         other = JWT::PQ::Key.generate(alg)
 
