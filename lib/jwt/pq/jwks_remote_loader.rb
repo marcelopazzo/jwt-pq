@@ -17,9 +17,13 @@ module JWT
       # The `kid` that triggers the second call comes from a token whose
       # signature has not been checked, so forced refreshes are rate
       # limited: at most one per URL every `min_refresh_interval`
-      # seconds, counted from the last fetch, revalidation or forced
-      # attempt of that URL. Calls that arrive inside the interval, or
-      # while a forced refresh is in flight, get the cached set at once.
+      # seconds, counted from the last forced attempt of that URL by any
+      # loader, or the last fetch, revalidation or attempt of the cache
+      # entry this loader uses. A set fetched less than the interval ago
+      # is not forced again even with `cache_ttl: 0`, so an unknown
+      # `kid` costs one request there too. Calls that arrive inside the
+      # interval, or while a forced refresh is in flight, get the cached
+      # set at once.
       # The limit is kept in the process-global cache that
       # {JWKSet.fetch} uses, so every loader for a URL shares it. Times
       # are counted in whole seconds on the monotonic clock, so an
@@ -47,7 +51,9 @@ module JWT
       # - Other members go to `JWT::JWK.new` one by one. A member that
       #   ruby-jwt does not support (an `OKP` key without jwt-eddsa, an
       #   unknown `kty` or curve) or cannot turn into a key is left out,
-      #   on every ruby-jwt 3.x.
+      #   on every ruby-jwt 3.x. Load JWK extensions such as jwt-eddsa
+      #   at boot; one loaded after the set was built is picked up by
+      #   building the set again on the next call.
       # - Private key members (`priv`, `d`, `p`, `q`, `dp`, `dq`, `qi`,
       #   `oth`) are dropped, so remote keys are verification keys only.
       # - `kty: "oct"` members are left out: a symmetric secret published

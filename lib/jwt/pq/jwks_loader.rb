@@ -90,12 +90,24 @@ module JWT
         # `attempted_at` is nil while the endpoint is healthy. It is set
         # when a refresh fails and the stale set is served, moved forward
         # by each later attempt, and cleared when a refresh succeeds.
-        # `jwk_keys` holds the document's members as ruby-jwt JWKs, for
-        # {JWKSet.loader}. They are built with the JWKSet, so a document
-        # whose members break the build counts as a failed refresh
-        # on first use.
-        CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at, :jwk_keys)
+        # `jwk_build` holds the document's members as ruby-jwt JWKs, for
+        # {JWKSet.loader} (see JwkBuild).
+        CacheEntry = Struct.new(:jwks, :etag, :fetched_at, :attempted_at, :jwk_build)
         private_constant :CacheEntry
+
+        # The ruby-jwt JWKs of one document. `sources` are the document's
+        # members with private material removed (see #public_members),
+        # `keys` the JWKs built from them and `extensions` the ruby-jwt
+        # JWK classes loaded when they were built. A refresh made by
+        # {#jwk_keys} builds them with the JWKSet, so a document whose
+        # members break the build counts as a failed refresh; after a
+        # refresh made by {#fetch} they are built on the first
+        # {#jwk_keys} call. When a JWK extension such as jwt-eddsa is
+        # loaded later, they are built again on the next call, so members
+        # it supports are no longer left out. Entries renewed by a 304
+        # share this object.
+        JwkBuild = Struct.new(:sources, :keys, :extensions)
+        private_constant :JwkBuild
 
         # @return [Loader] a process-global loader whose cache is shared
         #   across all {JWKSet.fetch} callers.
@@ -193,7 +205,7 @@ module JWT
                   strict: false,
                   stale_if_error: 0,
                   on_stale: nil)
-          fetch_entry(url, strict ? true : false, nil,
+          fetch_entry(url, strict ? true : false, nil, false,
                       cache_ttl: cache_ttl, timeout: timeout, open_timeout: open_timeout,
                       max_body_bytes: max_body_bytes, allow_http: allow_http,
                       stale_if_error: stale_if_error, on_stale: on_stale).jwks
@@ -215,8 +227,9 @@ module JWT
         def jwk_keys(url, invalidate: false, min_refresh_interval: DEFAULT_MIN_REFRESH_INTERVAL, strict: false, **options)
           check_interval!(min_refresh_interval)
 
-          entry = fetch_entry(url, strict ? :akp : false, invalidate ? min_refresh_interval : nil, **fetch_defaults(options))
-          entry.jwk_keys
+          entry = fetch_entry(url, strict ? :akp : false, invalidate ? min_refresh_interval : nil, true,
+                              **fetch_defaults(options))
+          current_jwk_keys(entry.jwk_build)
         end
 
         # Check options as {#jwk_keys} would, without a request.
@@ -229,6 +242,7 @@ module JWT
 
           options = fetch_defaults(options.except(:strict))
           stale_deadline(options[:cache_ttl], options[:stale_if_error], options[:on_stale])
+          check_limits!(options)
           validate_uri!(url, allow_http: options[:allow_http])
           nil
         end
@@ -266,8 +280,10 @@ module JWT
         # `mode` is the import mode, and part of the cache key: false
         # (lenient), true (`strict:` of {#fetch}) or :akp (`strict:` of
         # {#jwk_keys}). `force_interval` is nil, or the
-        # `min_refresh_interval` of a forced refresh.
-        def fetch_entry(url, mode, force_interval, cache_ttl:, timeout:, open_timeout:, max_body_bytes:, # rubocop:disable Metrics/ParameterLists
+        # `min_refresh_interval` of a forced refresh. `build` is true for
+        # {#jwk_keys}, which builds the ruby-jwt JWKs as part of a refresh
+        # it makes; {#fetch} leaves them to the first {#jwk_keys} call.
+        def fetch_entry(url, mode, force_interval, build, cache_ttl:, timeout:, open_timeout:, max_body_bytes:, # rubocop:disable Metrics/ParameterLists
                         allow_http:, stale_if_error:, on_stale:)
           stale_until = stale_deadline(cache_ttl, stale_if_error, on_stale)
           uri = validate_uri!(url, allow_http: allow_http)
@@ -279,7 +295,7 @@ module JWT
           return entry unless %i[refresh forced].include?(state)
 
           begin
-            refresh(key, uri, entry, cache_ttl, timeout, open_timeout, max_body_bytes)
+            refresh(key, uri, entry, cache_ttl, [timeout, open_timeout, max_body_bytes], build)
           rescue JWKSFetchError, KeyError => e
             # Only failures of the endpoint or its document fall back.
             # Anything else (a broken liboqs, the caller's own deadline)
@@ -326,13 +342,18 @@ module JWT
         #   forward first, so callers that arrive meanwhile get `:fresh`
         #   without waiting, the same way as the attempt mark above.
         #
-        # An expired entry takes the usual path even when forced: the
-        # call that found it expired has already refreshed it.
+        # A forced call also gets `:fresh` for an entry fetched less than
+        # `force_interval` ago even if it is past `cache_ttl`: with a
+        # TTL of zero or less, the call that fetched it a moment before
+        # must not be followed by a second request. An entry expired for
+        # longer takes the usual path even when forced: the call that
+        # found it expired has already refreshed it.
         def lookup(key, cache_ttl, stale_until, force_interval = nil)
           @mutex.synchronize do
             entry = @cache[key]
             next [nil, :refresh] unless entry
-            next fresh_or_forced(key, entry, force_interval) if (now - entry.fetched_at) < cache_ttl
+
+            next fresh_or_forced(key, entry, force_interval) if usable?(entry, cache_ttl, force_interval)
             next [entry, :refresh] unless entry.attempted_at && within_stale_window?(entry, stale_until)
             next [entry, :stale] if recently_attempted?(entry)
 
@@ -341,19 +362,24 @@ module JWT
           end
         end
 
-        # Import modes, the second half of a cache key.
-        MODES = [false, true, :akp].freeze
-        private_constant :MODES
+        # Inside `cache_ttl`, or, for a forced call, fetched less than
+        # `force_interval` ago (see #lookup).
+        def usable?(entry, cache_ttl, force_interval)
+          age = now - entry.fetched_at
+          age < cache_ttl || (!force_interval.nil? && age < force_interval)
+        end
 
-        # Inside the mutex. The rate limit is kept per URL, across the
-        # import modes: it counts every fetch, revalidation and attempt
-        # of any entry for the URL, as well as forced attempts.
+        # Inside the mutex. A forced refresh is due once this entry has
+        # not been fetched, revalidated or attempted, and the URL not
+        # forced in any import mode, for `force_interval` seconds. The
+        # forced mark is per URL, which keeps forged `kid`s to one
+        # request per interval across modes; ordinary fetches in another
+        # mode do not count, since they do not refresh this entry.
         def fresh_or_forced(key, entry, force_interval)
           return [entry, :fresh] unless force_interval
 
           url = key.first
-          entries = MODES.filter_map { |mode| @cache[[url, mode]] }
-          last = [*entries.flat_map { |e| [e.fetched_at, e.attempted_at] }, @forced_at[url]].compact.max
+          last = [entry.fetched_at, entry.attempted_at, @forced_at[url]].compact.max
           return [entry, :fresh] if (now - last) < force_interval
 
           @forced_at[url] = now
@@ -376,36 +402,70 @@ module JWT
           !stale_until.nil? && (now - entry.fetched_at) < stale_until
         end
 
-        def refresh(key, uri, existing, cache_ttl, timeout, open_timeout, max_body_bytes) # rubocop:disable Metrics/ParameterLists
-          result = do_http_get(uri, existing&.etag, timeout, open_timeout, max_body_bytes)
+        # `limits` is `[timeout, open_timeout, max_body_bytes]`.
+        def refresh(key, uri, existing, cache_ttl, limits, build) # rubocop:disable Metrics/ParameterLists
+          result = do_http_get(uri, existing&.etag, *limits)
 
           if result[:not_modified]
             # Only a request that sent If-None-Match may be answered with 304.
             raise JWKSFetchError, "Unexpected 304 Not Modified for an unconditional request to #{uri}" unless existing&.etag
 
             revalidated(key, existing, cache_ttl) ||
-              refresh(key, uri, nil, cache_ttl, timeout, open_timeout, max_body_bytes)
+              refresh(key, uri, nil, cache_ttl, limits, build)
           else
-            jwks, jwk_keys = import_document(result[:body], key.last)
-            entry = CacheEntry.new(jwks, result[:etag], now, nil, jwk_keys)
+            jwks, jwk_build = import_document(result[:body], key.last, build)
+            entry = CacheEntry.new(jwks, result[:etag], now, nil, jwk_build)
             @mutex.synchronize { @cache[key] = entry }
             entry
           end
         end
 
-        # Parse a fetched body into the JWKSet and the ruby-jwt JWKs. A
-        # remote JWKS holds public keys: any priv is ignored.
-        def import_document(body, mode)
+        # Parse a fetched body into the JWKSet and a JwkBuild, whose JWKs
+        # are built now if `build` is true. A remote JWKS holds public
+        # keys: any priv is ignored.
+        def import_document(body, mode, build)
           document = begin
             ::JSON.parse(body)
           rescue ::JSON::ParserError => e
             raise KeyError, "Invalid JSON for JWKS: #{e.message}"
           end
+          # Checked here: JWKSet.import would parse a String again.
+          raise KeyError, "Expected Hash for JWKS body, got #{document.class}" unless document.is_a?(Hash)
+
           jwks = JWKSet.import(document, strict: mode == true, public_only: true)
           # JWKSet.import has checked that `keys` is an Array.
           members = document["keys"]
           members.each { |member| reject_unsupported_akp!(member) } if mode == :akp
-          [jwks, public_members(members).filter_map { |member| build_jwk(member) }.freeze]
+          jwk_build = JwkBuild.new(public_members(members).freeze)
+          current_jwk_keys(jwk_build) if build
+          [jwks, jwk_build]
+        end
+
+        def build_jwks(members)
+          members.filter_map { |member| build_jwk(member) }.freeze
+        end
+
+        # The ruby-jwt JWK classes loaded, in a stable order. Read from
+        # the class tree: JWT::JWK.classes would reset ruby-jwt's lookup
+        # table.
+        def jwk_extensions
+          ::JWT::JWK::KeyBase.subclasses.sort_by(&:object_id)
+        end
+
+        # The JWKs of `build`, built on first use and again if the JWK
+        # classes loaded have changed since. The classes are read before
+        # building, so one loaded during a build triggers another. A race
+        # builds twice and keeps either result.
+        def current_jwk_keys(build)
+          extensions = jwk_extensions
+          return build.keys if build.keys && build.extensions == extensions
+
+          keys = build_jwks(build.sources)
+          @mutex.synchronize do
+            build.keys = keys
+            build.extensions = extensions
+          end
+          keys
         end
 
         # The members to build JWKs from: private members and
@@ -416,7 +476,7 @@ module JWT
         # reads it forge an HMAC token).
         def public_members(members)
           members.filter_map do |member|
-            member.except(*PRIVATE_MEMBERS, "kid_generator") if member.is_a?(Hash) && member["kty"] != "oct"
+            member.except(*PRIVATE_MEMBERS, "kid_generator").freeze if member.is_a?(Hash) && member["kty"] != "oct"
           end
         end
 
@@ -446,7 +506,7 @@ module JWT
 
           begin
             ::JWT::JWK.new(member)
-          rescue ::JWT::JWKError => e
+          rescue *MEMBER_ERRORS => e
             raise KeyError, "Invalid AKP member in JWKS: #{e.message}"
           end
         end
@@ -487,7 +547,7 @@ module JWT
             # a refresh of the old entry that is still in flight and then
             # fails must see that the entry was replaced by a success,
             # and not mark it as failing.
-            @cache[key] = CacheEntry.new(existing.jwks, existing.etag, now, nil, existing.jwk_keys)
+            @cache[key] = CacheEntry.new(existing.jwks, existing.etag, now, nil, current.jwk_build || existing.jwk_build)
           end
         end
 
@@ -512,6 +572,19 @@ module JWT
         # infinite (never refresh).
         def ttl?(value)
           value.is_a?(Numeric) && value.real? && !value.to_f.nan?
+        end
+
+        # {#fetch} leaves these to Net::HTTP; the loader checks them up
+        # front, so that a typo does not surface inside JWT.decode.
+        def check_limits!(options)
+          %i[timeout open_timeout].each do |name|
+            next if seconds?(options[name]) && options[name].positive?
+
+            raise ArgumentError, "#{name} must be a positive, finite number of seconds"
+          end
+          return if options[:max_body_bytes].is_a?(Integer) && options[:max_body_bytes].positive?
+
+          raise ArgumentError, "max_body_bytes must be a positive Integer"
         end
 
         # Zero would let every unknown `kid` start a request of its own.

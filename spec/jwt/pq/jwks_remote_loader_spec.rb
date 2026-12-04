@@ -39,7 +39,9 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
     raise Errno::ECONNREFUSED if endpoint[:fail]
     return response(Net::HTTPNotModified, "304", "Not Modified") if etag == current
 
-    response(Net::HTTPOK, "200", "OK", body: JSON.generate({ keys: endpoint[:keys] }), headers: { "ETag" => current })
+    body = JSON.generate({ keys: endpoint[:keys] })
+    body = JSON.generate(body) if endpoint[:double_encoded]
+    response(Net::HTTPOK, "200", "OK", body: body, headers: { "ETag" => current })
   end
 
   def token(pq_key, kid: pq_key.jwk_thumbprint, payload: { "sub" => "user" })
@@ -95,6 +97,14 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       expect { JWT::PQ::JWKSet.loader(url, stale_if_error: -1) }.to raise_error(ArgumentError, /stale_if_error/)
       expect { JWT::PQ::JWKSet.loader(url, on_stale: 1) }.to raise_error(ArgumentError, /on_stale/)
       expect { JWT::PQ::JWKSet.loader(url, cache_ttl: "300") }.to raise_error(ArgumentError, /cache_ttl/)
+    end
+
+    it "rejects bad timeouts and body caps at once" do
+      [{ timeout: nil }, { open_timeout: 0 }, { timeout: Float::NAN }, { max_body_bytes: nil },
+       { max_body_bytes: 1.5 }, { max_body_bytes: 0 }].each do |options|
+        expect { JWT::PQ::JWKSet.loader(url, **options) }
+          .to raise_error(ArgumentError, /#{options.keys.first} must be/)
+      end
     end
 
     it "rejects a bad min_refresh_interval at once" do
@@ -228,14 +238,33 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       expect(endpoint[:requests].size).to eq(3)
     end
 
-    it "counts a fetch of the URL in another mode against the interval" do
+    it "is not starved of forced refreshes by fetches of the URL in another mode" do
       decode(token(key), jwks)
-      advance(30)
-      JWT::PQ::JWKSet.fetch(url, strict: true)
-      advance(1)
+      publish(akp(key), akp(rotated))
+      6.times do
+        advance(4)
+        JWT::PQ::JWKSet.fetch(url, strict: true, cache_ttl: 3)
+      end
 
-      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError)
+      expect(decode(token(rotated), jwks).first).to eq("sub" => "user")
+    end
+
+    it "makes one request for an unknown kid with cache_ttl: 0" do
+      jwks = JWT::PQ::JWKSet.loader(url, cache_ttl: 0)
+      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
+      expect(endpoint[:requests].size).to eq(1)
+
+      advance(1)
+      expect(decode(token(key), jwks).first).to eq("sub" => "user")
       expect(endpoint[:requests].size).to eq(2)
+    end
+
+    it "still forces a refresh with cache_ttl: 0 once the interval has passed" do
+      jwks = JWT::PQ::JWKSet.loader(url, cache_ttl: 0)
+      decode(token(key), jwks)
+      publish(akp(key), akp(rotated))
+      advance(10)
+      expect(decode(token(rotated), jwks).first).to eq("sub" => "user")
     end
 
     it "leaves the cached set usable when a forced refetch fails" do
@@ -254,6 +283,22 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
     it "leaves the cached set usable when a forced refetch fails without stale_if_error" do
       decode(token(key), jwks)
       endpoint[:fail] = true
+      advance(30)
+
+      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
+      expect(decode(token(key), jwks).first).to eq("sub" => "user")
+    end
+
+    it "raises KeyError for a JSON string holding a JWKS, from the loader and from fetch" do
+      endpoint[:double_encoded] = true
+      expect { jwks.call }.to raise_error(JWT::PQ::KeyError, /Expected Hash for JWKS body, got String/)
+      expect { JWT::PQ::JWKSet.fetch(url) }.to raise_error(JWT::PQ::KeyError, /got String/)
+    end
+
+    it "keeps the cached set when a forced refetch returns a JSON string holding a JWKS" do
+      decode(token(key), jwks)
+      publish(akp(key), akp(rotated))
+      endpoint[:double_encoded] = true
       advance(30)
 
       expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
@@ -299,6 +344,28 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       JWT::PQ::JWKSet.fetch(url, strict: true)
       decode(token(key), JWT::PQ::JWKSet.loader(url, strict: true))
       expect(endpoint[:requests].size).to eq(2)
+    end
+
+    it "does not build ruby-jwt JWKs for JWKSet.fetch, and builds them on the loader's first call" do
+      allow(JWT::JWK).to receive(:new).and_call_original
+      JWT::PQ::JWKSet.fetch(url)
+      expect(JWT::JWK).not_to have_received(:new)
+
+      expect(decode(token(key), jwks).first).to eq("sub" => "user")
+      expect(endpoint[:requests].size).to eq(1)
+    end
+
+    it "keeps the cached set when a custom kid_generator fails on a new AKP member" do
+      decode(token(key), jwks)
+      publish(akp(key), akp(rotated).except("kid"))
+      failing = Class.new do
+        def initialize(_jwk) = raise(NoMethodError, "undefined method 'to_der'")
+      end
+      allow(JWT.configuration.jwk).to receive(:kid_generator).and_return(failing)
+      advance(30)
+
+      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
+      expect(decode(token(key), jwks).first).to eq("sub" => "user")
     end
 
     it "builds each JWK once per document" do
@@ -456,6 +523,28 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       publish(rsa.export, { "kty" => "XYZ" }, akp(key))
       expect(members(JWT::PQ::JWKSet.loader(url, strict: true).call))
         .to eq([[JWT::JWK::RSA, "rsa-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+    end
+
+    it "builds the set again when a JWK extension is loaded after the first call" do
+      publish({ "kty" => "X-JWT-PQ-SPEC", "kid" => "ext-1" }, akp(key))
+      expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+      first = jwks.call.keys.first
+
+      extension = Class.new(JWT::JWK::KeyBase) do
+        def initialize(key, params = nil, options = {})
+          super(options, key.transform_keys(&:to_sym).merge(params || {}))
+        end
+
+        def verify_key = :spec_key
+        def members = { kty: self[:kty] }
+        def key_digest = "spec"
+      end
+      extension.const_set(:KTYS, ["X-JWT-PQ-SPEC"].freeze)
+      stub_const("JwtPqSpecExtensionJWK", extension)
+
+      expect(members(jwks.call)).to eq([[extension, "ext-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+      expect(jwks.call.keys.last).not_to equal(first)
+      expect(endpoint[:requests].size).to eq(1)
     end
 
     it "keeps members marked use: enc, as JWKSet.import does" do
