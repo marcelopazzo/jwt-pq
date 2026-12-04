@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "ffi"
+require_relative "seed_keypair_self_test"
 
 module JWT
   module PQ
@@ -130,10 +131,11 @@ module JWT
       # It is not part of liboqs's documented API. liboqs exports it from
       # the shared library (it is declared with OQS_API), and the gem pins
       # the liboqs version it builds, so the symbol is known to exist in
-      # the vendored library; the keyGen KAT spec guards it. A system or
-      # OQS_LIB library of another version, or one that does not export
-      # it, leaves the binding absent and {.seed_keypair_function} returns
-      # nil.
+      # the vendored library; the keyGen KAT spec guards it, and a
+      # known-answer self-test runs each time the library is loaded. A
+      # system or OQS_LIB library of another version, one that does not
+      # export it, or one that fails the self-test leaves the binding
+      # unused, and {.seed_keypair_function} returns nil.
       #
       # The portable variant is always built, on every platform, so the
       # binding does not depend on the CPU. liboqs's own OQS_SIG_keypair
@@ -158,7 +160,7 @@ module JWT
         next [algorithm, false] unless checked_version
 
         attach_function function, %i[pointer pointer pointer], :int
-        [algorithm, true]
+        [algorithm, SeedKeypairSelfTest.pass?(self, algorithm, function)]
       rescue FFI::NotFoundError
         [algorithm, false]
       end.freeze
