@@ -168,6 +168,21 @@ module JWT
         [algorithm, false]
       end.freeze
 
+      # liboqs 0.16.0 and later sign ML-DSA with mldsa-native, which caps
+      # the signing loop (MLD_CONFIG_MAX_SIGNING_ATTEMPTS) and returns an
+      # error when the cap is reached. Earlier versions use the
+      # pq-crystals code, whose loop has no cap: a crafted private key can
+      # keep it signing forever.
+      BOUNDED_SIGNING_SINCE = Gem::Version.new("0.16.0")
+
+      # True when signing with an untrusted private key is sure to end.
+      def self.bounded_signing?
+        Gem::Version.new(self.OQS_version) >= BOUNDED_SIGNING_SINCE
+      rescue NoMethodError, ArgumentError
+        # OQS_version not exported, or not a version string.
+        false
+      end
+
       # True when the library in use is the one jwt-pq built and bundled
       # (not OQS_LIB or a system library).
       def self.bundled?
