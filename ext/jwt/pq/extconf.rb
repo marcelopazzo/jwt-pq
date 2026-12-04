@@ -28,19 +28,26 @@ def write_dummy_makefile
   MAKEFILE
 end
 
+# A JWT_PQ_BACKEND that names no backend is treated as liboqs, as at
+# runtime. Say so: a typo of "openssl" would otherwise build liboqs, or
+# fail asking for cmake, without a word about the variable.
+def unknown_backend_notice
+  value = ENV.fetch("JWT_PQ_BACKEND", "").strip
+  return if value.empty? || %w[liboqs openssl].include?(value.downcase)
+
+  "jwt-pq: WARNING: unknown JWT_PQ_BACKEND=#{value.inspect} (expected liboqs or openssl); treated as liboqs."
+end
+
 def use_system_libraries?
   ENV.key?("JWT_PQ_USE_SYSTEM_LIBRARIES") ||
     enable_config("system-libraries", false)
 end
 
-# JWT_PQ_BACKEND=openssl, the variable that forces the OpenSSL backend at
-# runtime, also says not to build liboqs here.
+# JWT_PQ_BACKEND=openssl, the variable that selects the OpenSSL backend at
+# runtime, also says not to build liboqs here. Nothing else skips the
+# build: liboqs is the default backend, so without it the install fails.
 def openssl_backend_forced?
   ENV.fetch("JWT_PQ_BACKEND", "").strip.downcase == "openssl"
-end
-
-def liboqs_backend_forced?
-  ENV.fetch("JWT_PQ_BACKEND", "").strip.downcase == "liboqs"
 end
 
 OPENSSL_MIN_GEM_VERSION = "4.0"
@@ -94,25 +101,27 @@ end
 def check_cmake!
   cmake = find_executable("cmake")
   unless cmake
-    # JWT_PQ_BACKEND=liboqs refuses OpenSSL at runtime, so it must here too.
-    if liboqs_backend_forced?
-      abort "ERROR: JWT_PQ_BACKEND=liboqs was given, but cmake is needed to build liboqs and was not found. " \
-            "Install cmake, or unset JWT_PQ_BACKEND to let jwt-pq use OpenSSL where it has ML-DSA."
-    end
-    skip_build_for_openssl("cmake not found") if openssl_ml_dsa?
-
+    openssl_note =
+      if openssl_ml_dsa?
+        "This Ruby's OpenSSL (#{openssl_version}) has ML-DSA, so that works here."
+      else
+        "This Ruby's OpenSSL (#{openssl_version}) has no ML-DSA, so that does not work here."
+      end
     abort <<~MSG
-      ERROR: jwt-pq needs an ML-DSA backend, and neither is available.
+      ERROR: cmake is required to compile liboqs for jwt-pq.
 
-      1. liboqs, compiled during install: needs cmake.
-           macOS:  brew install cmake
-           Ubuntu: sudo apt-get install cmake
-         Or install liboqs yourself and use:
-           gem install jwt-pq -- --use-system-libraries
+      Install it with:
+        macOS:  brew install cmake
+        Ubuntu: sudo apt-get install cmake
 
-      2. OpenSSL 3.5 or later with ML-DSA, linked into this Ruby
-         (this Ruby has #{openssl_version}), and openssl gem
-         #{OPENSSL_MIN_GEM_VERSION} or later at runtime. No cmake needed.
+      Alternatively:
+      - install liboqs yourself and use
+          gem install jwt-pq -- --use-system-libraries
+      - or use the ML-DSA in OpenSSL 3.5+ instead of liboqs: set
+          JWT_PQ_BACKEND=openssl
+        for this install and at runtime (needs the openssl gem
+        #{OPENSSL_MIN_GEM_VERSION} or later).
+        #{openssl_note}
     MSG
   end
   cmake
@@ -252,6 +261,7 @@ if openssl_backend_forced?
   skip_build_for_openssl("JWT_PQ_BACKEND=openssl given")
 end
 
+$stdout.puts unknown_backend_notice if unknown_backend_notice
 check_cmake!
 
 Dir.mktmpdir("jwt-pq-build") do |tmp_dir|

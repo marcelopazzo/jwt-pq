@@ -99,7 +99,8 @@ jobs:
     # The OpenSSL 3.5+ backend (#14), and installing without cmake (#86).
     # The official ruby:*-trixie images link Ruby against Debian's
     # OpenSSL 3.5 and ship a compiler (pqc_asn1 still needs one) but no
-    # cmake, so liboqs is never built here. The backend also needs openssl
+    # cmake, so liboqs is never built here: JWT_PQ_BACKEND=openssl skips
+    # the build and selects OpenSSL at runtime. The backend also needs openssl
     # gem 4.0+: Ruby 4.0 ships it, older Rubies get it from
     # gemfiles/openssl.gemfile, as an application would from its Gemfile.
     name: OpenSSL backend (Ruby ${{ matrix.ruby }}, trixie)
@@ -130,19 +131,27 @@ jobs:
       - name: Run tests on the OpenSSL backend
         run: bundle exec rspec
 
-      - name: Install the built gem without cmake
+      - name: Build the gem
         run: |
           # The container runs as root over a workspace the runner owns;
           # without this, the gemspec's git ls-files lists nothing.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           gem build jwt-pq.gemspec
           gem spec jwt-pq-*.gem files | grep -q "lib/jwt/pq/openssl_ml_dsa.rb"
-          unset JWT_PQ_BACKEND
-          gem install jwt-pq-*.gem
 
-      - name: Smoke test (default selection falls back to OpenSSL)
+      - name: Installing without cmake and without JWT_PQ_BACKEND fails, naming the option
         run: |
-          unset JWT_PQ_BACKEND
+          # liboqs is the default backend: nothing but the variable skips it.
+          if env -u JWT_PQ_BACKEND gem install jwt-pq-*.gem > install.log 2>&1; then
+            cat install.log; echo "expected the install to fail without cmake"; exit 1
+          fi
+          grep -rq "JWT_PQ_BACKEND=openssl" install.log "$(gem env gemdir)/extensions" || { cat install.log; exit 1; }
+
+      - name: Install the built gem without cmake (JWT_PQ_BACKEND=openssl)
+        run: gem install jwt-pq-*.gem
+
+      - name: Smoke test on the OpenSSL backend
+        run: |
           cd /tmp && ruby -e 'require "jwt/pq"; abort "backend: #{JWT::PQ.backend}" unless JWT::PQ.backend == :openssl' \
             && ruby "$GITHUB_WORKSPACE/bin/smoke.rb"
 

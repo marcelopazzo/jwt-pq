@@ -13,13 +13,15 @@ module JWT
     # - `:openssl` — {OpenSSLMlDsa}, the ML-DSA built into OpenSSL 3.5+,
     #   through Ruby's `openssl` extension. Needs no cmake and no liboqs.
     #
-    # Selection happens once, on first use:
+    # liboqs is the default. Selection happens once, on first use, and
+    # never switches backend on its own:
     #
-    # 1. `JWT_PQ_BACKEND=liboqs|openssl` forces one, and raises if it
-    #    cannot be used.
-    # 2. Otherwise liboqs when it loads, so upgrading never makes anyone
-    #    slower, then OpenSSL when it supports ML-DSA.
-    # 3. Neither: {BackendError} naming both ways out.
+    # - `JWT_PQ_BACKEND=openssl` uses OpenSSL, and raises if it cannot be
+    #   used.
+    # - Unset, or `JWT_PQ_BACKEND=liboqs`, uses liboqs, and raises if it
+    #   cannot be loaded.
+    # - Any other value warns when jwt-pq is required and is treated as
+    #   liboqs.
     #
     # liboqs is required lazily, only here: `require "jwt/pq"` no longer
     # fails on a host without it.
@@ -65,6 +67,19 @@ module JWT
           name
         end
 
+        # Warn about a JWT_PQ_BACKEND that names no backend. Called when
+        # jwt-pq is required, so a typo shows at boot and not at the first
+        # signature; liboqs is used. Called again at selection, for a
+        # variable set after the require; each value is reported once.
+        def warn_about_unknown_name
+          value = ENV.fetch(ENV_VAR, "").strip
+          return if value.empty? || NAMES.include?(value.downcase.to_sym) || value == @warned_name
+
+          @warned_name = value
+          # Written to $stderr directly: Kernel#warn is silent under -W0.
+          $stderr.write "jwt-pq: unknown #{ENV_VAR}=#{value.inspect} (expected one of: #{NAMES.join(", ")}). Using liboqs.\n"
+        end
+
         # Forget the selection; the next use selects again.
         def reset!
           @lock.synchronize { @current = nil }
@@ -73,30 +88,21 @@ module JWT
         private
 
         def select
-          forced = ENV.fetch(ENV_VAR, "").strip
-          return load!(validate_name!(forced)) unless forced.empty?
+          warn_about_unknown_name
+          load!(requested_name)
+        end
 
-          liboqs_error = load_liboqs
-          return MlDsa unless liboqs_error
-          # A library the user named and that does not load is a
-          # misconfiguration to report, not a reason to switch backends.
-          raise fresh(liboqs_error) if oqs_lib_given?
-          return OpenSSLMlDsa if OpenSSLMlDsa.supported?
-
-          raise BackendError, <<~MSG.tr("\n", " ").strip
-            No ML-DSA backend is available. liboqs could not be loaded
-            (#{liboqs_error.message}), and OpenSSL cannot be used:
-            #{OpenSSLMlDsa.unsupported_reason}. Either reinstall jwt-pq with
-            cmake and a C compiler available so it builds liboqs, or fix
-            the OpenSSL side.
-          MSG
+        # The backend JWT_PQ_BACKEND asks for: OpenSSL only when it says
+        # so, liboqs otherwise (see {.warn_about_unknown_name}).
+        def requested_name
+          ENV.fetch(ENV_VAR, "").strip.downcase == "openssl" ? :openssl : :liboqs
         end
 
         def load!(name)
           case name
           when :liboqs
             error = load_liboqs
-            raise fresh(error) if error
+            raise error.class, "#{error.message}#{openssl_hint}" if error
 
             MlDsa
           when :openssl
@@ -118,22 +124,19 @@ module JWT
           @liboqs_error = e
         end
 
-        # The load error is remembered for the process; raise a copy so each
-        # failure has its own backtrace and no object is shared by threads.
-        def fresh(error)
-          error.class.new(error.message)
-        end
+        # Names the other backend in a liboqs load error, only where it
+        # would work and the user has not pointed at a liboqs with OQS_LIB.
+        def openssl_hint
+          return "" unless ENV.fetch("OQS_LIB", "").strip.empty? && OpenSSLMlDsa.supported?
 
-        # Same rule as LibOQS: a blank OQS_LIB counts as unset.
-        def oqs_lib_given?
-          !ENV.fetch("OQS_LIB", "").strip.empty?
+          " (to use the ML-DSA in this Ruby's OpenSSL instead, set #{ENV_VAR}=openssl)"
         end
 
         def validate_name!(name)
           sym = name.to_s.strip.downcase.to_sym
           return sym if NAMES.include?(sym)
 
-          raise BackendError, "Unknown ML-DSA backend #{name.inspect} (#{ENV_VAR}). Use one of: #{NAMES.join(", ")}"
+          raise BackendError, "Unknown ML-DSA backend #{name.inspect}. Use one of: #{NAMES.join(", ")}"
         end
       end
     end

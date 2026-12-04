@@ -15,6 +15,8 @@ require_relative "pq/jwks_loader"
 require_relative "pq/hybrid_key"
 require_relative "pq/algorithms/hybrid_eddsa"
 
+JWT::PQ::Backend.warn_about_unknown_name
+
 module JWT
   # Post-quantum signature support for the ruby-jwt ecosystem.
   #
@@ -73,16 +75,17 @@ module JWT
 
     # The library doing the ML-DSA work in this process.
     #
-    # `:liboqs` (the bundled build, a system library, or `OQS_LIB`) when it
-    # loads, otherwise `:openssl` when Ruby is linked against OpenSSL 3.5+
-    # with ML-DSA. Set `JWT_PQ_BACKEND=liboqs` or `JWT_PQ_BACKEND=openssl`
-    # to force one. Chosen on first use and fixed for the process.
+    # `:liboqs` by default (the bundled build, a system library, or
+    # `OQS_LIB`). `:openssl` when `JWT_PQ_BACKEND=openssl` is set, which
+    # needs Ruby linked against OpenSSL 3.5+ and the `openssl` gem 4.0+.
+    # jwt-pq never switches backend on its own. Chosen on first use and
+    # fixed for the process.
     #
     # Keys and tokens are the same on both: a key made on one backend
-    # signs and verifies on the other. liboqs is faster (see bench/).
+    # signs and verifies on the other. liboqs is faster (see the README).
     #
     # @return [Symbol] `:liboqs` or `:openssl`.
-    # @raise [BackendError] if no backend can be used, or the forced one cannot.
+    # @raise [BackendError] if the backend cannot be used.
     def self.backend
       Backend.active_name
     end
