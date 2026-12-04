@@ -213,6 +213,19 @@ RSpec.describe JWT::PQ::JWK::AKP do
       end
     end
 
+    it "shares keys with a re-wrapping JWK built before either has built them", :seed_keygen do
+      imported = JWT::JWK.import(roundtrip(JWT::JWK.new(key).export(include_private: true)))
+      member = JWT::JWK::Set.new([imported]).first
+
+      expect(member.signing_key).to equal(imported.signing_key)
+      imported.signing_key.destroy!
+
+      expect(member).not_to be_private
+      expect(member.signing_key).to be_nil
+      expect { JWT::PQ::Algorithms::MlDsa.new("ML-DSA-65").sign(data: "x", signing_key: member) }
+        .to raise_error(JWT::EncodeError)
+    end
+
     it "reuses the keys of the JWK it re-wraps" do
       jwk = JWT::JWK.new(key)
       member = JWT::JWK::Set.new([jwk]).first

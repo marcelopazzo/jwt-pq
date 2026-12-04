@@ -35,6 +35,13 @@ module JWT
         KEY_LOCK = Mutex.new
         private_constant :KEY_LOCK
 
+        # The keys of a JWK: built on first use, or held when the JWK was
+        # made from a JWT::PQ::Key. Wrappers of the same JWK (as
+        # JWT::JWK::Set.new makes) share one, so a key built or destroyed
+        # through one is the key of all.
+        KeyCache = Struct.new(:signing_key, :verify_key, :held_signing_key)
+        private_constant :KeyCache
+
         # @param key [JWT::PQ::Key, Hash, JWT::JWK::KeyBase] the key, or its
         #   JWK members (string or symbol keys).
         # @param params [Hash, String, nil] extra JWK members such as `kid`
@@ -47,6 +54,7 @@ module JWT
           params = { kid: params } if params.is_a?(String)
           params = params.transform_keys(&:to_sym)
 
+          @keys = KeyCache.new
           key_params = extract_key_params(key)
           check_jwk_params!(key_params, params)
           super(options, freeze_public_members(key_params.merge(params)))
@@ -55,7 +63,7 @@ module JWT
         # @return [JWT::PQ::Key] the public key, built on first use.
         # @raise [JWT::JWKError] if `pub` is not a valid key for `alg`.
         def verify_key
-          @verify_key || KEY_LOCK.synchronize { @verify_key ||= build_key(include_private: false) }
+          @keys.verify_key || KEY_LOCK.synchronize { @keys.verify_key ||= build_key(include_private: false) }
         end
 
         # @return [JWT::PQ::Key, nil] the private key, built on first use,
@@ -63,10 +71,11 @@ module JWT
         # @raise [JWT::JWKError] if `priv` is invalid or does not match `pub`.
         def signing_key
           # A destroyed key can no longer sign.
-          return (@signing_key if @signing_key.private?) if @signing_key
+          built = @keys.signing_key
+          return (built if built.private?) if built
           return nil unless private?
 
-          KEY_LOCK.synchronize { @signing_key ||= build_key(include_private: true) }
+          KEY_LOCK.synchronize { @keys.signing_key ||= build_key(include_private: true) }
         end
 
         # Verify with this JWK. A malformed JWK cannot have signed anything:
@@ -106,7 +115,7 @@ module JWT
           # export. destroy! does not reach the `priv` member of a JWK
           # imported from a Hash, which is the caller's String: drop the
           # JWK and the Hash too.
-          return @signing_key.private? if @signing_key
+          return @keys.signing_key.private? if @keys.signing_key
 
           !self[:priv].nil?
         end
@@ -156,13 +165,8 @@ module JWT
 
         protected
 
-        # The JWT::PQ::Key this JWK was built from, when it was built from one.
-        attr_reader :held_signing_key, :held_verify_key
-
-        # The keys built so far, held or derived from the members.
-        def built_keys
-          [@signing_key, @verify_key]
-        end
+        # The KeyCache, shared with the JWKs that re-wrap this one.
+        attr_reader :keys
 
         private
 
@@ -177,8 +181,6 @@ module JWT
           end
         end
 
-        # A private key without a seed has no RFC 9964 `priv`: keep the Key
-        # itself for signing, and refuse to export it as a private JWK.
         # Own frozen copies of the members that identify the key, so the
         # thumbprint and export cannot drift from a key already built.
         # `priv` is left as given: a frozen copy of it could not be wiped.
@@ -197,32 +199,25 @@ module JWT
         # The seed stays in the Key (which can wipe it); `priv` is produced
         # only when a private JWK is exported.
         def params_from_key(key)
-          hold_keys(key.private? ? key : nil, key)
+          @keys.held_signing_key = @keys.signing_key = key if key.private?
+          @keys.verify_key = key
           JWT::PQ::JWK.new(key).export.except(:kid)
         end
 
         # Re-wrapping an AKP (as JWT::JWK::Set.new does) takes over its
-        # members and the keys it holds or has built.
+        # members and shares its keys, built already or later.
         def params_from_akp(other)
-          hold_keys(other.held_signing_key, other.held_verify_key)
-          @signing_key, @verify_key = other.built_keys
+          @keys = other.keys
           # KeyBase#parameters is public only from ruby-jwt 3.2 on.
           params = other.export
           params[:priv] = other[:priv] if other[:priv] && other.private?
           params
         end
 
-        def hold_keys(signing, verifying)
-          @held_signing_key = signing
-          @held_verify_key = verifying
-          @signing_key = signing if signing
-          @verify_key = verifying if verifying
-        end
-
         # RFC 9964 `priv`: the seed. A pre-0.8.0 expanded `priv` imported
         # from a Hash is not written back out.
         def private_member
-          key = @held_signing_key
+          key = @keys.held_signing_key
           unless key
             # Imported members: export only a seed that checks out against pub.
             raise ::JWT::JWKError, "This #{self[:alg]} JWK's 'priv' is not an RFC 9964 seed, so it cannot be exported" unless self[:priv].is_a?(String) && self[:priv].length == 43
