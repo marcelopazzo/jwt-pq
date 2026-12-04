@@ -186,11 +186,25 @@ it, unless the JWKS was fetched less than ten seconds before
 
 ```ruby
 JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
-payload, = JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: JWKS)
+
+def verify(token)
+  payload, = JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: JWKS)
+  payload
+rescue JWT::PQ::Error => e
+  # JWKS unreachable or malformed: fail as a verification error, not a 500.
+  raise JWT::DecodeError, "could not load verification keys: #{e.message}"
+end
 ```
 
-Tokens without a `kid` do not work this way: ruby-jwt needs the `kid`
-to pick the key.
+Keep the `rescue JWT::PQ::Error`: when the JWKS cannot be fetched,
+`JWT.decode` raises `JWT::PQ::JWKSFetchError` (or `JWT::PQ::KeyError`
+for a malformed document), which is not a `JWT::DecodeError`.
+
+Unlike `pq_keys[kid]` above, the loader matches a token's `kid` against
+each member's `kid` exactly as written: a token whose `kid` is the RFC
+9278 URI form of the thumbprint (`key.jwk_thumbprint_uri`) only verifies
+if the JWKS member's `kid` is that URI too. Tokens without a `kid` do
+not work this way either: ruby-jwt needs the `kid` to pick the key.
 
 ### 4. Switch the issuer
 

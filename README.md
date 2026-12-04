@@ -314,12 +314,25 @@ rotates in:
 # Build it once, at boot, and reuse it for every decode.
 JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
 
-payload, = JWT.decode(token, nil, true, algorithms: %w[ML-DSA-65 EdDSA], jwks: JWKS)
+def verify(token)
+  payload, = JWT.decode(token, nil, true, algorithms: %w[ML-DSA-65 EdDSA], jwks: JWKS)
+  payload
+rescue JWT::PQ::Error => e
+  # JWKS unreachable or malformed: fail as a verification error, not a 500.
+  raise JWT::DecodeError, "could not load verification keys: #{e.message}"
+end
 ```
 
 List in `algorithms:` the algorithms you accept, from your own
 configuration. ruby-jwt finds the key by the token's `kid` and verifies
 the signature with it.
+
+`JWT.decode` raises the loader's own errors as they are: when nothing
+usable is cached and the fetch fails, it raises
+`JWT::PQ::JWKSFetchError`, or `JWT::PQ::KeyError` for a malformed
+document, and neither is a `JWT::DecodeError`. Rescue `JWT::PQ::Error`
+(their common superclass) as above, or a JWKS outage becomes an error in
+your application rather than a rejected token.
 
 The set holds every member of the document that ruby-jwt can use, not
 only the ML-DSA ones, so one JWKS can carry classical and ML-DSA keys
@@ -332,16 +345,31 @@ entirely: a shared secret in a published JWKS would let anyone forge
 HMAC tokens. ruby-jwt takes the first member whose `kid` matches, so
 give every member its own `kid`.
 
+ruby-jwt compares the token's `kid` with each member's `kid` as written.
+`JWKSet#[]` also accepts the RFC 9278 URI form of a thumbprint, but the
+loader does not: a token whose `kid` is
+`urn:ietf:params:oauth:jwk-thumbprint:sha-256:…` only matches a member
+whose `kid` is that same URI. A member without `kid` gets one from
+ruby-jwt's `kid_generator`: the RFC 7638 thumbprint for an `AKP` member,
+but for a classical member ruby-jwt's default (`:key_digest`), which is
+not the thumbprint.
+
+Load JWK extensions such as `jwt-eddsa` at boot. A member whose `kty`
+no loaded class supports is left out; if an extension is loaded later,
+the set is built again on the next decode and picks it up.
+
 **Key rotation.** When a token's `kid` is not in the cached set, ruby-jwt
 asks the loader again with `invalidate: true`, and the loader revalidates
 the document with a conditional GET even inside `cache_ttl`, so a token
 signed with a newly published key verifies at once. That `kid` comes
 from a token whose signature has not been checked yet, so these forced
 refreshes are rate limited: at most one per URL every
-`min_refresh_interval` seconds (default 10), counted from the last fetch
-or forced refresh of that URL. Tokens with unknown `kid`s inside the interval fail without
-a request, and other threads get the cached set while a forced refresh
-is in flight. If a forced refresh fails while the cached set is still
+`min_refresh_interval` seconds (default 10), counted from the last
+forced refresh of that URL by any loader, or the last fetch of the set
+the loader uses. Tokens with unknown `kid`s inside the interval fail
+without a request, and other threads get the cached set while a forced
+refresh is in flight. This also holds with `cache_ttl: 0`, where every
+decode fetches the document once. If a forced refresh fails while the cached set is still
 inside `cache_ttl`, the cached set is kept and the error is not
 reported (not even to `on_stale`); the token fails with ruby-jwt's
 "Could not find public key".
