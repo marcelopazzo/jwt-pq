@@ -455,13 +455,13 @@ module JWT
 
       # @api private
       #
-      # The loaded liboqs cannot expand the seed. The both form also
+      # The backend cannot expand the seed. The both form also
       # carries the expanded key, which is usable on its own.
       def self.from_pkcs8_without_seed_keygen(contents, public_key)
         alg = contents.algorithm
         return from_expanded_key(alg, public_key, contents.expanded_key) if contents.expanded_key && public_key
 
-        reason = "it holds a seed, and the loaded liboqs cannot derive keys from one (use the liboqs bundled with jwt-pq)"
+        reason = "it holds a seed, and #{Backend.ml_dsa(alg).seed_keygen_unavailable_reason}"
         reason += ". Its expanded key can be used instead: pass the public key too, with from_pem_pair" if contents.expanded_key
         raise KeyError, "Cannot load this #{alg} private PEM: #{reason}"
       end

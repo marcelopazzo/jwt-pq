@@ -137,6 +137,30 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
         expect(described_class.new("ML-DSA-44").seed_keypair_available?).to be false
       end
 
+      it "says what to check in OpenSSL, not liboqs, when deriving a key from a seed" do
+        expect { described_class.new("ML-DSA-44").keypair_from_seed("\x01".b * 32) }
+          .to raise_error(JWT::PQ::BackendError, /refuses seed-only PKCS#8.*ml-dsa\.input_formats/)
+      end
+
+      it "names OpenSSL, not liboqs, when a seed priv cannot be imported", :openssl do
+        b64 = ->(bytes) { Base64.urlsafe_encode64(bytes, padding: false) }
+        jwk = { "kty" => "AKP", "alg" => "ML-DSA-44", "pub" => b64.call("\0".b * 1312), "priv" => b64.call("\1".b * 32) }
+
+        expect { JWT::PQ::JWK.import(jwk) }.to raise_error(JWT::PQ::KeyError) { |e|
+          expect(e.message).to include("this OpenSSL cannot derive keys from a seed")
+          expect(e.message).not_to include("liboqs")
+        }
+      end
+
+      it "names OpenSSL, not liboqs, when a generated key has no seed to export", :openssl do
+        key = JWT::PQ::Key.generate(:ml_dsa_44)
+
+        expect { JWT::PQ::JWK.new(key).export(include_private: true) }.to raise_error(JWT::PQ::KeyError) { |e|
+          expect(e.message).to include("this OpenSSL cannot derive keys from a seed")
+          expect(e.message).not_to include("liboqs")
+        }
+      end
+
       it "still generates keys, without a seed", :openssl do
         key = JWT::PQ::Key.generate(:ml_dsa_44)
 

@@ -123,6 +123,12 @@ module JWT
         self.class.seed_import?
       end
 
+      # Why keys cannot be derived from a seed here, for error messages.
+      def seed_keygen_unavailable_reason
+        "this OpenSSL cannot derive keys from a seed: it refuses seed-only PKCS#8 " \
+          "(see its ml-dsa.input_formats provider option)"
+      end
+
       # Whether OpenSSL reads a seed-only ML-DSA PKCS#8 document, checked
       # once per process.
       def self.seed_import?
@@ -140,6 +146,8 @@ module JWT
       # Returns [public_key_bytes, secret_key_bytes]
       def keypair_from_seed(seed)
         validate_seed!(seed)
+        raise BackendError, "Cannot derive #{@algorithm} keys: #{seed_keygen_unavailable_reason}" unless self.class.seed_import?
+
         binary_seed = seed.b
         der = PKCS8.build(@algorithm, seed: binary_seed)
         pkey = OpenSSL::PKey.read(der)

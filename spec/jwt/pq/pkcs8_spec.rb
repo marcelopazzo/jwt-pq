@@ -130,7 +130,7 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
         expect { JWT::PQ::Key.from_pem(restored.private_to_pem) }.not_to output.to_stderr
       end
 
-      context "when the loaded liboqs cannot derive keys from a seed", :seed_keygen do
+      context "when the backend cannot derive keys from a seed", :seed_keygen do
         let!(:key) { JWT::PQ::Key.generate(alg) } # built with a seed, before the stub
         let(:seed_pem) { key.private_to_pem }
         let(:both_pem) do
