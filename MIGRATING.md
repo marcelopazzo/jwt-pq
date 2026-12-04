@@ -176,6 +176,22 @@ rejected until it recovers. If that trade-off is wrong for you, pass
 (see "Riding out a JWKS outage" in the
 [README](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#riding-out-a-jwks-outage)).
 
+If your verifiers already take every key, classical ones included, from
+the issuer's JWKS, `JWT::PQ::JWKSet.loader` does the lookup above for
+you: pass it to ruby-jwt's `jwks:` option with the algorithms you
+accept, and a newly published key is picked up as soon as a token names
+it, unless the JWKS was fetched less than ten seconds before
+(`min_refresh_interval:`; see "Fetching a remote JWKS" in the
+[README](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#fetching-a-remote-jwks)).
+
+```ruby
+JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
+payload, = JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: JWKS)
+```
+
+Tokens without a `kid` do not work this way: ruby-jwt needs the `kid`
+to pick the key.
+
 ### 4. Switch the issuer
 
 ```ruby
