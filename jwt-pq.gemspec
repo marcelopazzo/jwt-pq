@@ -30,11 +30,15 @@ Gem::Specification.new do |spec|
 
   spec.post_install_message = <<~MSG
     jwt-pq compiles liboqs from source during installation when cmake is
-    available. Without cmake, it uses the ML-DSA in OpenSSL 3.5+ instead
-    (check with JWT::PQ.backend). To use a system-installed liboqs:
+    available. Without cmake, it uses the ML-DSA in OpenSSL 3.5+ instead,
+    which also needs the openssl gem 4.0 or later: Ruby 4.0 ships it; on
+    Ruby 3.2 to 3.4 add gem "openssl", ">= 4.0" to your Gemfile. Check
+    which one is used with JWT::PQ.backend. To use a system liboqs:
       gem install jwt-pq -- --use-system-libraries
-    To skip liboqs and use OpenSSL even when cmake is present:
+    To skip building liboqs even when cmake is present:
       JWT_PQ_SKIP_LIBOQS=1 gem install jwt-pq
+    (a system liboqs is still preferred at runtime if one is found;
+    set JWT_PQ_BACKEND=openssl to always use OpenSSL).
     For hybrid EdDSA+ML-DSA mode, add 'jwt-eddsa' to your Gemfile.
   MSG
 

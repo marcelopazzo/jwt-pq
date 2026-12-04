@@ -22,6 +22,14 @@ RSpec.describe JWT::PQ::Backend do
     end
   end
 
+  def with_oqs_lib(value)
+    saved = ENV.fetch("OQS_LIB", nil)
+    ENV["OQS_LIB"] = value
+    yield
+  ensure
+    ENV["OQS_LIB"] = saved
+  end
+
   describe "default selection" do
     it "prefers liboqs when it loads" do
       allow(described_class).to receive(:load_liboqs).and_return(nil)
@@ -34,6 +42,22 @@ RSpec.describe JWT::PQ::Backend do
       allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(true)
 
       expect(select_with("")).to eq(JWT::PQ::OpenSSLMlDsa)
+    end
+
+    it "raises the liboqs error instead of falling back when OQS_LIB names a library that does not load" do
+      allow(described_class).to receive(:load_liboqs).and_return(JWT::PQ::LiboqsError.new("OQS_LIB is wrong"))
+      allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(true)
+
+      with_oqs_lib("/opt/oqs/liboqs.so") do
+        expect { select_with("") }.to raise_error(JWT::PQ::LiboqsError, "OQS_LIB is wrong")
+      end
+    end
+
+    it "falls back to OpenSSL when OQS_LIB is blank" do
+      allow(described_class).to receive(:load_liboqs).and_return(JWT::PQ::LiboqsError.new("liboqs not found"))
+      allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(true)
+
+      with_oqs_lib("  ") { expect(select_with("")).to eq(JWT::PQ::OpenSSLMlDsa) }
     end
 
     it "raises BackendError naming both ways out when neither is usable" do
@@ -70,6 +94,16 @@ RSpec.describe JWT::PQ::Backend do
 
     it "rejects an unknown name" do
       expect { select_with("botan") }.to raise_error(JWT::PQ::BackendError, /Unknown ML-DSA backend "botan"/)
+    end
+  end
+
+  describe ".available?" do
+    it "accepts names the way JWT_PQ_BACKEND does, and is false for anything else" do
+      allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(true)
+
+      expect(described_class.available?(" OpenSSL ")).to be true
+      expect(described_class.available?(nil)).to be false
+      expect(described_class.available?("botan")).to be false
     end
   end
 

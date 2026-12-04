@@ -252,6 +252,7 @@ module JWT
         def self.finalizer_for(sk_buffer)
           proc { sk_buffer.clear }
         end
+        private_class_method :finalizer_for
 
         def initialize(ml_dsa, public_key, private_key)
           @ml_dsa = ml_dsa
@@ -259,7 +260,7 @@ module JWT
           return unless private_key
 
           @sk_buffer = FFI::MemoryPointer.new(:uint8, private_key.bytesize).put_bytes(0, private_key)
-          ObjectSpace.define_finalizer(self, self.class.finalizer_for(@sk_buffer))
+          ObjectSpace.define_finalizer(self, self.class.send(:finalizer_for, @sk_buffer))
         end
 
         def private?

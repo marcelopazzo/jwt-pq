@@ -111,26 +111,38 @@ RSpec.describe JWT::PQ::OpenSSLMlDsa do
     it "reports itself as the openssl backend" do
       expect(described_class.backend_name).to eq(:openssl)
     end
+  end
 
-    describe "interop with liboqs in the same process" do
-      before { skip "liboqs not loadable here" unless JWT::PQ::Backend.available?(:liboqs) }
+  # Not tied to the active backend: runs wherever both load, such as the
+  # macOS liboqs jobs, whose Ruby links an OpenSSL with ML-DSA.
+  describe "interop with liboqs in the same process" do
+    before do
+      skip "OpenSSL here cannot be used: #{described_class.unsupported_reason}" unless described_class.supported?
+      skip "liboqs not loadable here" unless JWT::PQ::Backend.available?(:liboqs)
+    end
 
-      it "derives the same keys from a seed as liboqs" do
-        skip "liboqs here cannot derive keys from a seed" unless JWT::PQ::MlDsa.new("ML-DSA-65").seed_keypair_available?
-        seed = SecureRandom.random_bytes(32)
+    it "derives the same keys from a seed as liboqs" do
+      skip "liboqs here cannot derive keys from a seed" unless JWT::PQ::MlDsa.new("ML-DSA-65").seed_keypair_available?
+      seed = SecureRandom.random_bytes(32)
 
-        expect(described_class.new("ML-DSA-65").keypair_from_seed(seed))
-          .to eq(JWT::PQ::MlDsa.new("ML-DSA-65").keypair_from_seed(seed))
-      end
+      expect(described_class.new("ML-DSA-65").keypair_from_seed(seed))
+        .to eq(JWT::PQ::MlDsa.new("ML-DSA-65").keypair_from_seed(seed))
+    end
 
-      it "verifies liboqs signatures, and liboqs verifies OpenSSL ones" do
-        openssl = described_class.new("ML-DSA-44")
-        liboqs = JWT::PQ::MlDsa.new("ML-DSA-44")
-        pk, sk = liboqs.keypair
+    it "verifies liboqs signatures, and liboqs verifies OpenSSL ones" do
+      openssl = described_class.new("ML-DSA-44")
+      liboqs = JWT::PQ::MlDsa.new("ML-DSA-44")
+      pk, sk = liboqs.keypair
 
-        expect(openssl.verify("m", liboqs.sign("m", sk), pk)).to be true
-        expect(liboqs.verify("m", openssl.sign("m", sk), pk)).to be true
-      end
+      expect(openssl.verify("m", liboqs.sign("m", sk), pk)).to be true
+      expect(liboqs.verify("m", openssl.sign("m", sk), pk)).to be true
+    end
+
+    it "agrees with liboqs on which expanded keys match their public key" do
+      openssl = described_class.new("ML-DSA-65")
+      pk, sk = JWT::PQ::MlDsa.new("ML-DSA-65").keypair
+
+      expect(openssl.check_expanded_key(pk, sk)).to be true
     end
   end
 end

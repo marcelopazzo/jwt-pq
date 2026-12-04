@@ -47,7 +47,8 @@ ships it; on Ruby 3.2 to 3.4 add it to your Gemfile:
 gem "openssl", ">= 4.0"
 ```
 
-To skip liboqs even when cmake is present:
+To skip building liboqs even when cmake is present (a system liboqs, if one is found, is still preferred at
+runtime; set `JWT_PQ_BACKEND=openssl` to always use OpenSSL):
 
 ```bash
 JWT_PQ_SKIP_LIBOQS=1 gem install jwt-pq

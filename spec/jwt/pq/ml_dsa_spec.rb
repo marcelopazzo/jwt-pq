@@ -133,7 +133,7 @@ RSpec.describe JWT::PQ::MlDsa do
         size = 32
         buffer = FFI::MemoryPointer.new(:uint8, size).put_bytes(0, "A" * size)
 
-        finalizer = described_class.finalizer_for(buffer)
+        finalizer = described_class.send(:finalizer_for, buffer)
         expect(finalizer).to be_a(Proc)
         finalizer.call
 
@@ -143,7 +143,7 @@ RSpec.describe JWT::PQ::MlDsa do
       it "is idempotent — calling the proc on an already-zeroed buffer is a no-op" do
         size = 16
         buffer = FFI::MemoryPointer.new(:uint8, size).put_bytes(0, "B" * size)
-        finalizer = described_class.finalizer_for(buffer)
+        finalizer = described_class.send(:finalizer_for, buffer)
 
         finalizer.call
         expect { finalizer.call }.not_to raise_error

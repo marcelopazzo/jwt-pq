@@ -79,7 +79,7 @@ module JWT
     # @return [Symbol] `:liboqs` or `:openssl`.
     # @raise [BackendError] if no backend can be used, or the forced one cannot.
     def self.backend
-      Backend.name
+      Backend.active_name
     end
 
     # Drop the cache of liboqs signature handles held by this process.

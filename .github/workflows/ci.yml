@@ -132,7 +132,11 @@ jobs:
 
       - name: Install the built gem without cmake
         run: |
+          # The container runs as root over a workspace the runner owns;
+          # without this, the gemspec's git ls-files lists nothing.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           gem build jwt-pq.gemspec
+          gem spec jwt-pq-*.gem files | grep -q "lib/jwt/pq/openssl_ml_dsa.rb"
           unset JWT_PQ_BACKEND
           gem install jwt-pq-*.gem
 

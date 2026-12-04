@@ -32,7 +32,7 @@ module JWT
 
       class << self
         # @return [Symbol] `:liboqs` or `:openssl`.
-        def name
+        def active_name
           current.backend_name
         end
 
@@ -49,7 +49,7 @@ module JWT
 
         # Whether `name` can be used in this process.
         def available?(name)
-          case name.to_sym
+          case name.to_s.strip.downcase.to_sym
           when :liboqs then load_liboqs.nil?
           when :openssl then OpenSSLMlDsa.supported?
           else false
@@ -78,6 +78,9 @@ module JWT
 
           liboqs_error = load_liboqs
           return MlDsa unless liboqs_error
+          # A library the user named and that does not load is a
+          # misconfiguration to report, not a reason to switch backends.
+          raise liboqs_error if oqs_lib_given?
           return OpenSSLMlDsa if OpenSSLMlDsa.supported?
 
           raise BackendError, <<~MSG.tr("\n", " ").strip
@@ -113,6 +116,11 @@ module JWT
           @liboqs_error = nil
         rescue LiboqsError => e
           @liboqs_error = e
+        end
+
+        # Same rule as LibOQS: a blank OQS_LIB counts as unset.
+        def oqs_lib_given?
+          !ENV.fetch("OQS_LIB", "").strip.empty?
         end
 
         def validate_name!(name)
