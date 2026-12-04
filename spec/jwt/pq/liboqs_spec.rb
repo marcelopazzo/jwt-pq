@@ -189,6 +189,37 @@ RSpec.describe JWT::PQ::LibOQS do
       expect(out).to eq("false")
     end
 
+    {
+      "does not export the function" => "raise FFI::NotFoundError.new(\"missing\", ffi_libraries)",
+      "makes the self-test raise" => "define_singleton_method(name) { |*| raise TypeError, \"boom\" }"
+    }.each do |what, action|
+      it "still loads, without seeded keygen for that parameter set, when the library #{what}" do
+        skip "not the bundled liboqs" unless described_class.bundled?
+
+        script = <<~SCRIPT
+          require "ffi"
+          module FFI::Library
+            alias_method :orig_attach_function, :attach_function
+            def attach_function(name, *args)
+              result = orig_attach_function(name, *args)
+              return result unless name.to_s.include?("MLDSA65_C_keypair_internal")
+
+              #{action}
+              result
+            end
+          end
+          require "jwt/pq"
+          print %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].map { |a| JWT::PQ::MlDsa.new(a).seed_keypair_available? }.join(",")
+          key = JWT::PQ::Key.generate(:ml_dsa_65)
+          print " ", key.seed.nil?, " ", key.verify("m", key.sign("m"))
+        SCRIPT
+        out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+        expect(status).to be_success, out
+        expect(out).to eq("true,false,true true true")
+      end
+    end
+
     it "self-tests with the first NIST keyGen vector of each parameter set" do
       fixture = JSON.parse(File.read(File.expand_path("../../fixtures/ml_dsa_acvp_keygen.json", __dir__)))
       fixture["groups"].each do |group|
