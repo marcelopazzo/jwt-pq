@@ -43,6 +43,25 @@ module JWT
       false
     end
 
+    # Whether the loaded liboqs can derive ML-DSA keys from a 32-byte seed.
+    #
+    # Seeded key generation needs an internal liboqs function, which jwt-pq
+    # uses only with a liboqs version it has checked (the one it bundles)
+    # and only after a known-answer self-test passes when the library
+    # loads. A system or `OQS_LIB` library of that version that exports the
+    # function works too, and the bundled one does unless its self-test
+    # fails. Without it, {Key.from_seed} raises, and so does importing a
+    # private JWK or PEM that holds only a seed; {Key.generate} still works,
+    # making keys without a seed.
+    #
+    # @param algorithm [Symbol, String, nil] a parameter set such as
+    #   `:ml_dsa_65`, or nil for all three.
+    # @return [Boolean]
+    def self.seed_keygen_available?(algorithm = nil)
+      names = algorithm ? [Key.send(:resolve_algorithm, algorithm)] : MlDsa::ALGORITHMS.keys
+      names.all? { |name| MlDsa.new(name).seed_keypair_available? }
+    end
+
     # Drop the cache of liboqs signature handles held by this process.
     #
     # Call from a post-fork hook in clustered Rack/Rails servers so

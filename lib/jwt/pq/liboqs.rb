@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "ffi"
+require_relative "seed_keypair_self_test"
 
 module JWT
   module PQ
@@ -109,6 +110,75 @@ module JWT
         # :nocov: — reached only when the loaded library lacks the OQS_SIG API
         raise JWT::PQ::LiboqsError, missing_symbol_message(e)
         # :nocov:
+      end
+
+      # liboqs versions whose internal keypair function (see
+      # SEED_KEYPAIR_FUNCTIONS) has been checked against the NIST keyGen
+      # vectors. The binding is skipped for any other version: the
+      # function is not public API, so another version may change its
+      # signature without notice.
+      SEED_KEYPAIR_LIBOQS_VERSIONS = ["0.16.0"].freeze
+
+      # Seeded key generation (FIPS 204 ML-DSA.KeyGen_internal).
+      #
+      # The public OQS_SIG API has no seeded key generation, so this binds
+      # the function liboqs builds from mldsa-native for its portable
+      # ("C") implementation of each parameter set:
+      #
+      #   int PQCP_MLDSA_NATIVE_MLDSA{44,65,87}_C_keypair_internal(
+      #     uint8_t *pk, uint8_t *sk, const uint8_t seed[32])
+      #
+      # It is not part of liboqs's documented API. liboqs exports it from
+      # the shared library (it is declared with OQS_API), and the gem pins
+      # the liboqs version it builds, so the symbol is known to exist in
+      # the vendored library; the keyGen KAT spec guards it, and a
+      # known-answer self-test runs each time the library is loaded. A
+      # system or OQS_LIB library of another version, one that does not
+      # export it, or one that fails the self-test leaves the binding
+      # unused, and {.seed_keypair_function} returns nil.
+      #
+      # The portable variant is always built, on every platform, so the
+      # binding does not depend on the CPU. liboqs's own OQS_SIG_keypair
+      # may pick a faster AArch64 or AVX2 variant; the difference measured
+      # on Apple M-series is 3 to 10 µs per key (ML-DSA-44 to -87).
+      SEED_KEYPAIR_FUNCTIONS = {
+        "ML-DSA-44" => :PQCP_MLDSA_NATIVE_MLDSA44_C_keypair_internal,
+        "ML-DSA-65" => :PQCP_MLDSA_NATIVE_MLDSA65_C_keypair_internal,
+        "ML-DSA-87" => :PQCP_MLDSA_NATIVE_MLDSA87_C_keypair_internal
+      }.freeze
+
+      checked_version =
+        begin
+          # const char *OQS_version(void)
+          attach_function :OQS_version, [], :string
+          SEED_KEYPAIR_LIBOQS_VERSIONS.include?(self.OQS_version)
+        rescue FFI::NotFoundError
+          false
+        end
+
+      @seed_keypair_available = SEED_KEYPAIR_FUNCTIONS.to_h do |algorithm, function|
+        next [algorithm, false] unless checked_version
+
+        attach_function function, %i[pointer pointer pointer], :int
+        [algorithm, SeedKeypairSelfTest.pass?(self, algorithm, function)]
+      rescue FFI::NotFoundError, StandardError
+        # Not exported (FFI::NotFoundError, which is a LoadError), or the
+        # self-test itself raised: leave the function unused rather than
+        # fail to load the library.
+        [algorithm, false]
+      end.freeze
+
+      # True when the library in use is the one jwt-pq built and bundled
+      # (not OQS_LIB or a system library).
+      def self.bundled?
+        explicit_lib_path.nil? && !vendored_lib_path.nil?
+      end
+
+      # The name of the attached seeded key-generation function for
+      # `algorithm`, or nil when it is not used: the loaded liboqs is not a
+      # checked version, does not export it, or failed the self-test.
+      def self.seed_keypair_function(algorithm)
+        SEED_KEYPAIR_FUNCTIONS[algorithm] if @seed_keypair_available[algorithm]
       end
     end
   end

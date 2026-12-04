@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Key.from_seed(algorithm, seed)` derives an ML-DSA key pair from its 32-byte FIPS 204 seed, and `Key#seed` returns the seed of a key created by `generate` or `from_seed` (nil for keys built from an expanded private key). Seeded key generation uses the internal function of the bundled liboqs; it is bound only for the liboqs version it was checked against, and runs a NIST known-answer self-test per parameter set each time the library loads. With a system or `OQS_LIB` library that does not export it, or a library that fails the self-test, `from_seed` raises `LiboqsError` (#82)
+- `JWT::PQ.seed_keygen_available?(algorithm = nil)` tells whether the loaded liboqs can derive keys from a seed (#82)
+- Specs check seeded key generation against all 75 NIST ACVP `ML-DSA-keyGen-FIPS204` vectors and the three RFC 9964 Appendix A.1 example keys, and against OpenSSL where Ruby's OpenSSL supports ML-DSA (#82)
+
+### Changed
+
+- `Key.generate` now draws a random seed and derives the key pair from it, so generated keys carry a `seed`. With a liboqs that cannot derive keys from a seed it falls back to liboqs's own key generation (#82)
+- **Breaking:** `Key#dup` / `#clone` and `HybridKey#dup` / `#clone` now raise `TypeError`. A copy shared the original's secret-key buffer (and now its seed), so destroying either one wiped both, and garbage collecting a copy zeroed the original's key through the copied finalizer. Build an independent key instead, for example from a seed copy you wipe afterwards (`seed = key.seed; Key.from_seed(key.algorithm, seed)`), or by re-importing (#82)
+
+### Fixed
+
+- `Key#destroy!` now overwrites the private key's bytes in place. It used `String#replace`, which gives the string a new buffer and releases the old one to the allocator without zeroing it, so the expanded private key stayed in freed memory. `HybridKey#destroy!` wipes the Ed25519 seed and key pair the same way (#82)
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

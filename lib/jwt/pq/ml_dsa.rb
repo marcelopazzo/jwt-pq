@@ -6,7 +6,10 @@ module JWT
     #
     # Ruby wrapper around liboqs ML-DSA operations.
     # Handles memory allocation, FFI calls, and cleanup.
-    class MlDsa
+    class MlDsa # rubocop:disable Metrics/ClassLength
+      # Size in bytes of the FIPS 204 key-generation seed (ξ).
+      SEED_SIZE = 32
+
       ALGORITHMS = {
         "ML-DSA-44" => { public_key: 1312, secret_key: 2560, signature: 2420, nist_level: 2 },
         "ML-DSA-65" => { public_key: 1952, secret_key: 4032, signature: 3309, nist_level: 3 },
@@ -92,6 +95,38 @@ module JWT
         LibOQS.OQS_SIG_free(sig) if sig && !sig.null?
       end
 
+      # Whether the loaded liboqs can derive a keypair from a seed.
+      def seed_keypair_available?
+        !LibOQS.seed_keypair_function(@algorithm).nil?
+      end
+
+      # Derive the keypair for a 32-byte seed (FIPS 204
+      # ML-DSA.KeyGen_internal). Deterministic: the same seed always gives
+      # the same keypair.
+      # Returns [public_key_bytes, secret_key_bytes]
+      def keypair_from_seed(seed)
+        validate_seed!(seed)
+        function = LibOQS.seed_keypair_function(@algorithm)
+        unless function
+          raise LiboqsError,
+                "The loaded liboqs does not export seeded key generation for #{@algorithm}. " \
+                "Use the liboqs bundled with jwt-pq (unset OQS_LIB, or reinstall without " \
+                "--use-system-libraries) to create keys from a seed."
+        end
+
+        seed_buf = FFI::MemoryPointer.new(:uint8, SEED_SIZE).put_bytes(0, seed)
+        pk = FFI::MemoryPointer.new(:uint8, @sizes[:public_key])
+        sk = FFI::MemoryPointer.new(:uint8, @sizes[:secret_key])
+
+        status = LibOQS.public_send(function, pk, sk, seed_buf)
+        raise LiboqsError, "Key derivation from seed failed for #{@algorithm}" unless status.zero?
+
+        [pk.read_bytes(@sizes[:public_key]), sk.read_bytes(@sizes[:secret_key])]
+      ensure
+        seed_buf&.clear
+        sk&.clear
+      end
+
       # Sign a message with a secret key.
       # Returns the signature bytes.
       def sign(message, secret_key)
@@ -160,6 +195,13 @@ module JWT
       end
 
       private
+
+      def validate_seed!(seed)
+        return if seed.is_a?(String) && seed.bytesize == SEED_SIZE
+
+        got = seed.is_a?(String) ? "#{seed.bytesize} bytes" : seed.class
+        raise KeyError, "Invalid seed for #{@algorithm}: expected #{SEED_SIZE} bytes, got #{got}"
+      end
 
       def validate_key_size!(key, type)
         expected = @sizes[type]

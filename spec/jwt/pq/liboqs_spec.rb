@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "open3"
 require "rbconfig"
 
@@ -146,6 +147,116 @@ RSpec.describe JWT::PQ::LibOQS do
       skip "no vendored liboqs in this checkout" unless described_class.send(:vendored_lib_path)
 
       expect(load_with("")).to start_with("LOADED")
+    end
+  end
+
+  describe "seeded key generation binding" do
+    it "is bound for the pinned liboqs version" do
+      skip "not the bundled liboqs" unless described_class.bundled?
+
+      expect(described_class.OQS_version).to eq("0.16.0")
+      %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].each do |alg|
+        expect(described_class.seed_keypair_function(alg)).to eq(:"PQCP_MLDSA_NATIVE_MLDSA#{alg[-2, 2]}_C_keypair_internal")
+      end
+    end
+
+    it "has been checked against the liboqs version the gem builds" do
+      extconf = File.read(File.expand_path("../../../ext/jwt/pq/extconf.rb", __dir__))
+      pinned = extconf[/^LIBOQS_VERSION = "([^"]+)"/, 1]
+
+      expect(described_class::SEED_KEYPAIR_LIBOQS_VERSIONS).to include(pinned),
+                                                               "bumping liboqs: run the keyGen KATs and add #{pinned} " \
+                                                               "to LibOQS::SEED_KEYPAIR_LIBOQS_VERSIONS"
+    end
+
+    it "is not bound for a liboqs version it was not checked against" do
+      script = <<~SCRIPT
+        require "ffi"
+        module FFI::Library
+          alias_method :orig_attach_function, :attach_function
+          def attach_function(name, *args)
+            return orig_attach_function(name, *args) unless name == :OQS_version
+
+            define_singleton_method(:OQS_version) { "9.9.9" }
+          end
+        end
+        require "jwt/pq"
+        print JWT::PQ::MlDsa.new("ML-DSA-44").seed_keypair_available?
+      SCRIPT
+      out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+      expect(status).to be_success, out
+      expect(out).to eq("false")
+    end
+
+    {
+      "does not export the function" => "raise FFI::NotFoundError.new(\"missing\", ffi_libraries)",
+      "makes the self-test raise" => "define_singleton_method(name) { |*| raise TypeError, \"boom\" }"
+    }.each do |what, action|
+      it "still loads, without seeded keygen for that parameter set, when the library #{what}" do
+        skip "not the bundled liboqs" unless described_class.bundled?
+
+        script = <<~SCRIPT
+          require "ffi"
+          module FFI::Library
+            alias_method :orig_attach_function, :attach_function
+            def attach_function(name, *args)
+              result = orig_attach_function(name, *args)
+              return result unless name.to_s.include?("MLDSA65_C_keypair_internal")
+
+              #{action}
+              result
+            end
+          end
+          require "jwt/pq"
+          print %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].map { |a| JWT::PQ::MlDsa.new(a).seed_keypair_available? }.join(",")
+          key = JWT::PQ::Key.generate(:ml_dsa_65)
+          print " ", key.seed.nil?, " ", key.verify("m", key.sign("m"))
+        SCRIPT
+        out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+        expect(status).to be_success, out
+        expect(out).to eq("true,false,true true true")
+      end
+    end
+
+    it "self-tests with the first NIST keyGen vector of each parameter set" do
+      fixture = JSON.parse(File.read(File.expand_path("../../fixtures/ml_dsa_acvp_keygen.json", __dir__)))
+      fixture["groups"].each do |group|
+        first = group["tests"].first
+
+        expect(JWT::PQ::SeedKeypairSelfTest::VECTORS.fetch(group["parameterSet"]))
+          .to eq([first["seed"], first["pkSha256"], first["skSha256"]])
+        expect(JWT::PQ::SeedKeypairSelfTest::KEY_SIZES.fetch(group["parameterSet"]))
+          .to eq([first["pkBytes"], first["skBytes"]])
+      end
+    end
+
+    it "is not used when the function gives the wrong keys for the self-test vector" do
+      skip "not the bundled liboqs" unless described_class.bundled?
+
+      script = <<~SCRIPT
+        require "ffi"
+        module FFI::Library
+          alias_method :orig_attach_function, :attach_function
+          def attach_function(name, *args)
+            result = orig_attach_function(name, *args)
+            return result unless name.to_s.include?("MLDSA65_C_keypair_internal")
+
+            original = method(name)
+            define_singleton_method(name) do |pk, sk, seed|
+              original.call(pk, sk, seed).tap { pk.put_uint8(0, pk.get_uint8(0) ^ 1) }
+            end
+            result
+          end
+        end
+        require "jwt/pq"
+        print %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].map { |a| JWT::PQ::MlDsa.new(a).seed_keypair_available? }.join(",")
+      SCRIPT
+      out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+      expect(status).to be_success, out
+      expect(out).to eq("true,false,true")
     end
   end
 end
