@@ -80,7 +80,7 @@ module JWT
           return MlDsa unless liboqs_error
           # A library the user named and that does not load is a
           # misconfiguration to report, not a reason to switch backends.
-          raise liboqs_error if oqs_lib_given?
+          raise fresh(liboqs_error) if oqs_lib_given?
           return OpenSSLMlDsa if OpenSSLMlDsa.supported?
 
           raise BackendError, <<~MSG.tr("\n", " ").strip
@@ -96,7 +96,7 @@ module JWT
           case name
           when :liboqs
             error = load_liboqs
-            raise error if error
+            raise fresh(error) if error
 
             MlDsa
           when :openssl
@@ -116,6 +116,12 @@ module JWT
           @liboqs_error = nil
         rescue LiboqsError => e
           @liboqs_error = e
+        end
+
+        # The load error is remembered for the process; raise a copy so each
+        # failure has its own backtrace and no object is shared by threads.
+        def fresh(error)
+          error.class.new(error.message)
         end
 
         # Same rule as LibOQS: a blank OQS_LIB counts as unset.

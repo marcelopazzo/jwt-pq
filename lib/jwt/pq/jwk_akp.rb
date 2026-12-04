@@ -287,6 +287,10 @@ module JWT
           raise ::JWT::JWKError, "AKP JWK has no private key" if include_private && !key.private?
 
           key
+        rescue JWT::PQ::BackendError
+          # No usable ML-DSA backend is a problem with the host, not with
+          # this JWK: let it through instead of failing verification.
+          raise
         rescue JWT::PQ::Error => e
           raise ::JWT::JWKError, "Invalid AKP JWK: #{e.message}"
         end

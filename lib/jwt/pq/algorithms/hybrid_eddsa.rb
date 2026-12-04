@@ -71,6 +71,10 @@ module JWT
           # does not give a cryptographic constant-time guarantee (Ruby
           # can't), but it removes the obvious observable path.
           ed_valid & ml_valid
+        rescue JWT::PQ::BackendError
+          # No usable ML-DSA backend is a problem with the host, not a bad
+          # signature: report it instead of failing verification.
+          raise
         # :nocov: — defensive rescue; Key#verify returns bool, does not raise PQ::Error in practice
         rescue JWT::PQ::Error
           false

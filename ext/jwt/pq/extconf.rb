@@ -39,6 +39,10 @@ def openssl_backend_forced?
   ENV.fetch("JWT_PQ_BACKEND", "").strip.downcase == "openssl"
 end
 
+def liboqs_backend_forced?
+  ENV.fetch("JWT_PQ_BACKEND", "").strip.downcase == "liboqs"
+end
+
 OPENSSL_MIN_GEM_VERSION = "4.0"
 
 # Whether the OpenSSL library this Ruby links has ML-DSA. Only the
@@ -90,6 +94,11 @@ end
 def check_cmake!
   cmake = find_executable("cmake")
   unless cmake
+    # JWT_PQ_BACKEND=liboqs refuses OpenSSL at runtime, so it must here too.
+    if liboqs_backend_forced?
+      abort "ERROR: JWT_PQ_BACKEND=liboqs was given, but cmake is needed to build liboqs and was not found. " \
+            "Install cmake, or unset JWT_PQ_BACKEND to let jwt-pq use OpenSSL where it has ML-DSA."
+    end
     skip_build_for_openssl("cmake not found") if openssl_ml_dsa?
 
     abort <<~MSG

@@ -78,6 +78,17 @@ RSpec.describe JWT::PQ::Backend do
       expect { select_with("liboqs") }.to raise_error(JWT::PQ::LiboqsError, /liboqs not found/)
     end
 
+    it "raises a new error each time, so a later failure has its own backtrace" do
+      remembered = JWT::PQ::LiboqsError.new("liboqs not found")
+      allow(described_class).to receive(:load_liboqs).and_return(remembered)
+
+      errors = Array.new(2) { select_with("liboqs") rescue $ERROR_INFO } # rubocop:disable Style/RescueModifier
+
+      expect(errors.map(&:message)).to eq(["liboqs not found"] * 2)
+      expect(errors.map(&:class)).to eq([JWT::PQ::LiboqsError] * 2)
+      expect(errors).to all(satisfy { |e| !e.equal?(remembered) })
+    end
+
     it "forces OpenSSL even when liboqs loads" do
       allow(described_class).to receive(:load_liboqs).and_return(nil)
       allow(JWT::PQ::OpenSSLMlDsa).to receive(:supported?).and_return(true)

@@ -131,9 +131,11 @@ module JWT
       # for the JWK `priv` member and RFC 9881 recommends it in PKCS#8;
       # {JWK} and {#private_to_pem} write it.
       #
-      # Needs the liboqs bundled with jwt-pq: seeded key generation is not
-      # in liboqs's public API, and jwt-pq binds the internal function of
-      # the liboqs version it builds.
+      # On liboqs this needs the library bundled with jwt-pq: seeded key
+      # generation is not in liboqs's public API, and jwt-pq binds the
+      # internal function of the liboqs version it builds. The OpenSSL
+      # backend derives keys through OpenSSL's seed-only PKCS#8 import.
+      # See {JWT::PQ.seed_keygen_available?}.
       #
       # @example
       #   seed = SecureRandom.random_bytes(32)   # store this securely
@@ -147,7 +149,8 @@ module JWT
       # @return [Key] a full keypair; {#seed} returns the seed.
       # @raise [KeyError] if the seed is not a 32-byte String.
       # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
-      # @raise [LiboqsError] if the loaded liboqs cannot derive keys from a seed.
+      # @raise [BackendError] if the backend cannot derive keys from a seed
+      #   (a {LiboqsError} on liboqs). Check {JWT::PQ.seed_keygen_available?}.
       def self.from_seed(algorithm, seed)
         alg_name = resolve_algorithm(algorithm)
         pk, sk = Backend.ml_dsa(alg_name).keypair_from_seed(seed)
@@ -175,7 +178,7 @@ module JWT
       # @param data [String] message bytes to sign.
       # @return [String] raw signature bytes.
       # @raise [KeyError] if this key has no private component.
-      # @raise [SignatureError] if liboqs reports a signing failure.
+      # @raise [SignatureError] if the backend reports a signing failure.
       def sign(data)
         @op_mutex.synchronize do
           @handle.sign(data)

@@ -104,15 +104,15 @@ module JWT
         !LibOQS.seed_keypair_function(@algorithm).nil?
       end
 
-      # Derive the keypair for a 32-byte seed (FIPS 204
-      # ML-DSA.KeyGen_internal). Deterministic: the same seed always gives
-      # the same keypair.
-      # Returns [public_key_bytes, secret_key_bytes]
       # Why keys cannot be derived from a seed here, for error messages.
       def seed_keygen_unavailable_reason
         "the loaded liboqs cannot derive keys from a seed (use the liboqs bundled with jwt-pq)"
       end
 
+      # Derive the keypair for a 32-byte seed (FIPS 204
+      # ML-DSA.KeyGen_internal). Deterministic: the same seed always gives
+      # the same keypair.
+      # Returns [public_key_bytes, secret_key_bytes]
       def keypair_from_seed(seed)
         validate_seed!(seed)
         function = LibOQS.seed_keypair_function(@algorithm)
