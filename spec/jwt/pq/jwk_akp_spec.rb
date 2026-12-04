@@ -199,6 +199,8 @@ RSpec.describe JWT::PQ::JWK::AKP do
       restored = Marshal.load(Marshal.dump(member))
       expect(restored.export).to eq(jwk.export)
       expect(restored.verify_key.public_key).to eq(key.public_key)
+      expect { restored[:pub].replace("AAAA") }.to raise_error(FrozenError)
+      expect { restored[:alg].replace("ML-DSA-44") }.to raise_error(FrozenError)
     end
 
     it "refuses Marshal for a JWK whose private key cannot be rebuilt from its members" do

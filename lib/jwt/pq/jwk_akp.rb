@@ -169,6 +169,23 @@ module JWT
           exported
         end
 
+        # Marshal support. Loading skips {#initialize}, and Marshal does not
+        # keep Strings frozen, so the members that identify the key are
+        # frozen again here: a loaded JWK cannot have its `pub` changed in
+        # place either. Built keys are dropped and built again on first use
+        # (see KeyCache#marshal_dump).
+        #
+        # @api private
+        def marshal_dump
+          [@parameters, @keys]
+        end
+
+        # @api private
+        def marshal_load(data)
+          parameters, @keys = data
+          @parameters = freeze_public_members(parameters)
+        end
+
         # @return [String] a diagnostic string that never contains key material.
         def inspect
           "#<#{self.class} kid=#{kid.inspect} alg=#{self[:alg].inspect} private=#{private?}>"
