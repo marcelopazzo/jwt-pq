@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "open3"
 require "rbconfig"
 
@@ -186,6 +187,45 @@ RSpec.describe JWT::PQ::LibOQS do
 
       expect(status).to be_success, out
       expect(out).to eq("false")
+    end
+
+    it "self-tests with the first NIST keyGen vector of each parameter set" do
+      fixture = JSON.parse(File.read(File.expand_path("../../fixtures/ml_dsa_acvp_keygen.json", __dir__)))
+      fixture["groups"].each do |group|
+        first = group["tests"].first
+
+        expect(JWT::PQ::SeedKeypairSelfTest::VECTORS.fetch(group["parameterSet"]))
+          .to eq([first["seed"], first["pkSha256"], first["skSha256"]])
+        expect(JWT::PQ::SeedKeypairSelfTest::KEY_SIZES.fetch(group["parameterSet"]))
+          .to eq([first["pkBytes"], first["skBytes"]])
+      end
+    end
+
+    it "is not used when the function gives the wrong keys for the self-test vector" do
+      skip "not the bundled liboqs" unless described_class.bundled?
+
+      script = <<~SCRIPT
+        require "ffi"
+        module FFI::Library
+          alias_method :orig_attach_function, :attach_function
+          def attach_function(name, *args)
+            result = orig_attach_function(name, *args)
+            return result unless name.to_s.include?("MLDSA65_C_keypair_internal")
+
+            original = method(name)
+            define_singleton_method(name) do |pk, sk, seed|
+              original.call(pk, sk, seed).tap { pk.put_uint8(0, pk.get_uint8(0) ^ 1) }
+            end
+            result
+          end
+        end
+        require "jwt/pq"
+        print %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].map { |a| JWT::PQ::MlDsa.new(a).seed_keypair_available? }.join(",")
+      SCRIPT
+      out, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+      expect(status).to be_success, out
+      expect(out).to eq("true,false,true")
     end
   end
 end

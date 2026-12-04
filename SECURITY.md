@@ -52,6 +52,15 @@ Users running with `--use-system-libraries` are responsible for upgrading the sy
 
 - ML-DSA operations (keygen, sign, verify) are delegated to liboqs in C. jwt-pq does not reimplement the algorithm.
 - Private key material is wiped via `#destroy!` on `JWT::PQ::Key` / `JWT::PQ::HybridKey`, and during PEM import via `PqcAsn1::SecureBuffer`.
+- Wiping is best effort, as it must be in Ruby. `destroy!` overwrites in place the private key and seed a key holds. A key that is garbage-collected without `destroy!` has its native secret-key buffer and its seed cleared by finalizers, but not the Ruby String that `private_key` returns: call `destroy!`. jwt-pq cannot reach:
+  - copies the application holds, such as a JWK Hash, its JSON, a PEM String or a value returned by `Key#seed`;
+  - intermediate copies made by Ruby's standard library, such as the Base64 decoding of a JWK's `priv`;
+  - frozen Strings, which cannot be overwritten (they are dropped unwiped);
+  - copies the Ruby VM makes on its own: a short String stored inside its object slot can be moved by `GC.compact`, and the old slot is not cleared;
+  - memory the OS writes to swap or to a core dump.
+
+  Keep private keys in as few objects as possible, call `destroy!` when done, and use OS controls (encrypted swap, no core dumps) where memory disclosure matters.
+- Seeded key generation (`Key.generate`, `Key.from_seed`) calls a liboqs function outside its documented API, `PQCP_MLDSA_NATIVE_MLDSA{44,65,87}_C_keypair_internal`, because the public API cannot derive a key from a seed. jwt-pq binds it only for the liboqs version it bundles and has checked against all NIST ACVP keyGen vectors in CI on Linux and macOS, and every time the library is loaded it runs one known-answer vector per parameter set and leaves the function unused if the result differs. Without it, `Key.generate` falls back to liboqs' public key generation and `Key.from_seed` raises.
 - Signature verification returns a boolean from liboqs; jwt-pq does not compare signatures or MACs itself. When importing a private key, it compares the public key it derives from the seed with the one supplied, using `OpenSSL.fixed_length_secure_compare`.
 - Key generation draws its 32-byte seed from Ruby's `SecureRandom` (the system CSPRNG) and expands it with liboqs; signing randomness comes from liboqs' internal RNG (also the system CSPRNG). With a liboqs that cannot derive keys from a seed, key generation uses liboqs' RNG as well.
 - The hybrid `EdDSA+ML-DSA-*` signature is a concatenation of an Ed25519 and an ML-DSA signature over the same JWS signing input, so each part is also a valid signature under its component key. The signed header still carries the hybrid `alg`, so a token cut down to one part passes only a verifier that ignores `alg`, or one that accepts the hybrid `alg` but checks only one part; jwt-pq requires both parts to verify. The component keys of a `JWT::PQ::HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification: a verifier that does so accepts tokens forged by breaking that one algorithm. See "Do not reuse the component keys" in the README.
