@@ -99,16 +99,25 @@ jobs:
     # The OpenSSL 3.5+ backend (#14), and installing without cmake (#86).
     # The official ruby:*-trixie images link Ruby against Debian's
     # OpenSSL 3.5 and ship a compiler (pqc_asn1 still needs one) but no
-    # cmake, so liboqs is never built here.
+    # cmake, so liboqs is never built here. The backend also needs openssl
+    # gem 4.0+: Ruby 4.0 ships it, older Rubies get it from
+    # gemfiles/openssl.gemfile, as an application would from its Gemfile.
     name: OpenSSL backend (Ruby ${{ matrix.ruby }}, trixie)
     runs-on: ubuntu-24.04
     container: ruby:${{ matrix.ruby }}-trixie
     strategy:
       fail-fast: false
       matrix:
-        ruby: ["3.4"]
+        include:
+          - ruby: "3.4"
+            gemfile: gemfiles/openssl.gemfile
+          - ruby: "4.0"
+            gemfile: Gemfile
     env:
       JWT_PQ_BACKEND: openssl
+      # Relative to the workspace, where the bundler steps run: in a
+      # container job github.workspace is the host path.
+      BUNDLE_GEMFILE: ${{ matrix.gemfile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

@@ -38,12 +38,28 @@ def skip_liboqs?
     !with_config("liboqs", true)
 end
 
-# Same probe as JWT::PQ::OpenSSLMlDsa.supported?, run by the Ruby doing
-# the install, which is the Ruby that will load the gem.
+OPENSSL_MIN_GEM_VERSION = "4.0"
+
+# Whether the OpenSSL library this Ruby links has ML-DSA. Only the
+# library matters here: the openssl gem the application loads at runtime
+# is chosen by its Gemfile, not by the install, and JWT::PQ::Backend
+# checks it then. Even the old gems that cannot import raw ML-DSA keys
+# can generate one, which is enough to see the library has it.
 def openssl_ml_dsa?
   require "openssl"
-  OpenSSL::PKey.respond_to?(:new_raw_private_key) &&
-    !OpenSSL::PKey.generate_key("ML-DSA-44").nil?
+  !OpenSSL::PKey.generate_key("ML-DSA-44").nil?
+rescue LoadError, StandardError
+  false
+end
+
+# Whether the openssl gem this Ruby loads now can do the whole round trip
+# jwt-pq needs (raw key import), as JWT::PQ::OpenSSLMlDsa.supported? does.
+def openssl_gem_ready?
+  require "openssl"
+  key = OpenSSL::PKey.generate_key("ML-DSA-44")
+  imported = OpenSSL::PKey.new_raw_private_key("ML-DSA-44", key.raw_private_key)
+  public_key = OpenSSL::PKey.new_raw_public_key("ML-DSA-44", key.raw_public_key)
+  public_key.verify(nil, imported.sign(nil, "jwt-pq"), "jwt-pq")
 rescue LoadError, StandardError
   false
 end
@@ -56,8 +72,16 @@ rescue LoadError
 end
 
 def skip_build_for_openssl(reason)
-  $stdout.puts "jwt-pq: #{reason}; not building liboqs. " \
-               "ML-DSA will use OpenSSL (#{openssl_version})."
+  $stdout.puts "jwt-pq: #{reason}; not building liboqs. ML-DSA will use OpenSSL (#{openssl_version})."
+  unless openssl_gem_ready?
+    $stdout.puts <<~MSG
+      jwt-pq: WARNING: the openssl gem this Ruby loads (#{OpenSSL::VERSION}) cannot import
+      raw ML-DSA keys. At runtime jwt-pq needs openssl gem #{OPENSSL_MIN_GEM_VERSION} or later
+      (Ruby 4.0 ships it). Add to your Gemfile:
+        gem "openssl", ">= #{OPENSSL_MIN_GEM_VERSION}"
+      or install cmake and reinstall jwt-pq to build liboqs.
+    MSG
+  end
   write_dummy_makefile
   exit 0
 end
@@ -77,7 +101,8 @@ def check_cmake!
            gem install jwt-pq -- --use-system-libraries
 
       2. OpenSSL 3.5 or later with ML-DSA, linked into this Ruby
-         (this Ruby has #{openssl_version}). No cmake needed.
+         (this Ruby has #{openssl_version}), and openssl gem
+         #{OPENSSL_MIN_GEM_VERSION} or later at runtime. No cmake needed.
     MSG
   end
   cmake

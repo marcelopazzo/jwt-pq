@@ -26,7 +26,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 
 - Ruby >= 3.2
 - A C compiler (gcc or clang)
-- Either CMake >= 3.15 (to build the bundled liboqs) or a Ruby linked against OpenSSL >= 3.5 (see [Backends](#backends))
+- Either CMake >= 3.15 (to build the bundled liboqs), or a Ruby linked against OpenSSL >= 3.5 with the `openssl` gem >= 4.0 (see [Backends](#backends))
 
 ## Installation
 
@@ -40,7 +40,14 @@ gem "jwt-eddsa"
 
 liboqs is automatically compiled from source during gem installation (ML-DSA algorithms only, ~30 seconds).
 Without cmake, the install skips liboqs and jwt-pq uses the ML-DSA in OpenSSL 3.5+ instead, as long as the
-Ruby doing the install is linked against it. To skip liboqs even when cmake is present:
+Ruby doing the install is linked against it. That also needs the `openssl` gem 4.0 or later at runtime: Ruby 4.0
+ships it; on Ruby 3.2 to 3.4 add it to your Gemfile:
+
+```ruby
+gem "openssl", ">= 4.0"
+```
+
+To skip liboqs even when cmake is present:
 
 ```bash
 JWT_PQ_SKIP_LIBOQS=1 gem install jwt-pq
@@ -489,12 +496,16 @@ ML-DSA runs on one of two backends, chosen once per process:
 | Backend | Used when | Notes |
 |---|---|---|
 | `:liboqs` | liboqs loads (bundled, system, or `OQS_LIB`) | Default. Faster: signing is 3.5x to 4.9x faster than OpenSSL on arm64 ([#14](https://github.com/marcelopazzo/jwt-pq/issues/14)). |
-| `:openssl` | liboqs is not available and Ruby's OpenSSL is 3.5+ with ML-DSA | No cmake, no liboqs. Uses Ruby's `openssl` extension. |
+| `:openssl` | liboqs is not available, Ruby is linked against OpenSSL 3.5+, and the `openssl` gem is 4.0+ | No cmake, no liboqs. Uses Ruby's `openssl` extension. |
 
 `JWT::PQ.backend` returns the active one. Force one with `JWT_PQ_BACKEND=liboqs` or
 `JWT_PQ_BACKEND=openssl`; if the forced backend cannot be used, the first ML-DSA operation raises
-`JWT::PQ::BackendError` (`LiboqsError` is a subclass). Keys, signatures, PEMs and JWKs are the same on
-both: a key made on one backend works on the other. `JWT::PQ.reset_handles!` is a no-op on OpenSSL.
+`JWT::PQ::BackendError` (`LiboqsError` is a subclass), whose message says what is missing, for example an
+`openssl` gem too old to import raw ML-DSA keys. Keys, signatures, PEMs and JWKs are the same on both: a key
+made on one backend works on the other. `JWT::PQ.reset_handles!` is a no-op on OpenSSL.
+
+On OpenSSL, `destroy!` wipes the copies jwt-pq holds and drops its reference to OpenSSL's key object;
+OpenSSL clears the key it keeps internally when that object is garbage-collected (see SECURITY.md).
 
 ## Specification tracking
 

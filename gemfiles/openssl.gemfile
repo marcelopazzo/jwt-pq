@@ -1,0 +1,19 @@
+# frozen_string_literal: true
+
+# The test suite on the OpenSSL backend with an openssl gem that imports
+# raw ML-DSA keys (4.0 or later), for Rubies older than 4.0, which ship an
+# older one (see the openssl job in .github/workflows/ci.yml). Run with:
+#   BUNDLE_GEMFILE=gemfiles/openssl.gemfile JWT_PQ_BACKEND=openssl bundle exec rspec
+
+source "https://rubygems.org"
+
+gemspec path: ".."
+
+gem "openssl", ">= 4.0"
+
+gem "rake"
+gem "rspec", "~> 3.13"
+
+gem "jwt-eddsa", ">= 1.0"
+gem "simplecov", require: false
+gem "simplecov-cobertura", require: false
