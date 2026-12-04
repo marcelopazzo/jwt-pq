@@ -17,9 +17,11 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
     JWT::PQ::Key.new(algorithm: key.algorithm, public_key: key.public_key, private_key: key.private_key)
   end
 
+  # The linked OpenSSL must support ML-DSA, and Ruby's openssl gem must
+  # read raw keys: the gem shipped with Ruby 3.2 can generate an ML-DSA
+  # key through a new enough OpenSSL but has no raw_public_key.
   def openssl_ml_dsa?
-    OpenSSL::PKey.generate_key("ML-DSA-44")
-    true
+    OpenSSL::PKey.generate_key("ML-DSA-44").respond_to?(:raw_public_key)
   rescue OpenSSL::PKey::PKeyError, ArgumentError, NotImplementedError
     false
   end
