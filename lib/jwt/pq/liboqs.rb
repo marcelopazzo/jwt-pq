@@ -80,9 +80,9 @@ module JWT
       begin
         ffi_lib lib_path
       rescue LoadError => e
-        # :nocov: — reached only when liboqs is missing at module load
+        # simplecov:disable — reached only when liboqs is missing at module load
         raise JWT::PQ::LiboqsError, load_error_message(e)
-        # :nocov:
+        # simplecov:enable
       end
 
       begin
@@ -107,9 +107,9 @@ module JWT
         attach_function :OQS_SIG_verify, %i[pointer pointer size_t
                                             pointer size_t pointer], :int
       rescue FFI::NotFoundError => e
-        # :nocov: — reached only when the loaded library lacks the OQS_SIG API
+        # simplecov:disable — reached only when the loaded library lacks the OQS_SIG API
         raise JWT::PQ::LiboqsError, missing_symbol_message(e)
-        # :nocov:
+        # simplecov:enable
       end
 
       # liboqs versions whose internal keypair function (see
