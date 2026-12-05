@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependencies
 
+- **Breaking:** requires ruby-jwt 3.2 or later (`jwt ~> 3.2`). ruby-jwt 3.0 and 3.1 are affected by GHSA-c32j-vqhx-rx3x (CVE-2026-45363) and have no patch release; jwt-pq itself does not use HMAC (#129)
 - Removed `pqc_asn1`, a native extension; added `rake ~> 13.0`, which runs the gem's extension at install (#86)
 
 ## [0.9.0] - 2026-12-05
