@@ -4,7 +4,7 @@ This document records which external specifications each jwt-pq release
 targets, what its current divergences are (if any), and the compatibility
 policy for specs that are still in flight.
 
-## Tracked specifications — jwt-pq 0.8.x
+## Tracked specifications — jwt-pq 0.9.x
 
 Last reviewed: **2026-12-05**.
 
@@ -84,7 +84,7 @@ both divergences are resolved in 0.8.0:
   without a seed ([#84](https://github.com/marcelopazzo/jwt-pq/issues/84)).
 
 Following the compatibility policy below, both old forms are still read
-in 0.8.x, each with a one-time deprecation warning.
+in 0.8.x and 0.9.x, each with a one-time deprecation warning.
 
 Any further divergence will be listed here with a link to the commit
 that introduced it.

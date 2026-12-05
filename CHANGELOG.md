@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-05
+
 ### Changed
 
 - **Breaking:** `Key#public_key` returns a frozen, binary-encoded String that the key owns: the key keeps its own copy of the bytes passed to `Key.new` or `Key.from_public_key`. A caller that changed either String in place used to make the key inconsistent, with `JWK#export` and `Key#to_pem` emitting the changed bytes under the old memoized `kid` while verification kept using the original key. Code that modified the String `#public_key` returned now raises `FrozenError`; work on a copy (`key.public_key.dup`) instead (#120)
@@ -273,7 +275,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.2...v0.7.0
