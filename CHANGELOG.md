@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Arguments of the wrong type raise jwt-pq errors instead of `NoMethodError`: an algorithm that is not a Symbol or String (`Key.generate(nil)`, `Key.new`, `Key.from_public_key`, `Key.from_seed`, `HybridKey.generate`, `JWT::PQ.seed_keygen_available?`) raises `UnsupportedAlgorithmError`, and key bytes that are not a String raise `KeyError`. `HybridKey.new` raises `KeyError` when `ml_dsa:` is not a `JWT::PQ::Key`, instead of accepting it and failing at the first sign or verify (#PR)
+- Arguments of the wrong type raise jwt-pq errors instead of `NoMethodError`: an algorithm that is not a Symbol or String (`Key.generate(nil)`, `Key.new`, `Key.from_public_key`, `Key.from_seed`, `HybridKey.generate`, `JWT::PQ.seed_keygen_available?`) raises `UnsupportedAlgorithmError`, and key bytes that are not a String raise `KeyError`. `HybridKey.new` raises `KeyError` when `ml_dsa:` is not a `JWT::PQ::Key`, instead of accepting it and failing at the first sign or verify (#118)
 
 ## [0.8.0] - 2026-12-04
 
