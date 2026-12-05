@@ -175,8 +175,8 @@ module JWT
         require "ed25519"
       rescue LoadError
         raise MissingDependencyError,
-              "The 'jwt-eddsa' gem (or 'ed25519' gem) is required for hybrid " \
-              "EdDSA+ML-DSA mode. Add it to your Gemfile: gem 'jwt-eddsa'"
+              "The 'ed25519' gem is required for hybrid EdDSA+ML-DSA mode. " \
+              "Add it to your Gemfile: gem 'ed25519'"
       end
       private_class_method :require_eddsa_dependency!
 

@@ -26,7 +26,7 @@ RSpec.describe JWT::PQ::HybridKey do
 
     it "raises MissingDependencyError when ed25519 is not available" do
       allow(described_class).to receive(:require).with("ed25519").and_raise(LoadError)
-      expect { described_class.generate }.to raise_error(JWT::PQ::MissingDependencyError, /jwt-eddsa/)
+      expect { described_class.generate }.to raise_error(JWT::PQ::MissingDependencyError, /gem 'ed25519'/)
     end
   end
 

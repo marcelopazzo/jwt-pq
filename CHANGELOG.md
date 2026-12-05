@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Hybrid mode docs and messages name the gem it actually needs: the README, the post-install message and the `MissingDependencyError` raised by `HybridKey` now say to add `ed25519`, instead of `jwt-eddsa`. jwt-pq has never depended on `jwt-eddsa`; it still works, since it depends on `ed25519` (#125)
+
 ## [0.9.0] - 2026-12-05
 
 ### Changed
