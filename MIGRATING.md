@@ -176,6 +176,39 @@ rejected until it recovers. If that trade-off is wrong for you, pass
 (see "Riding out a JWKS outage" in the
 [README](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#riding-out-a-jwks-outage)).
 
+If your verifiers already take every key, classical ones included, from
+the issuer's JWKS, `JWT::PQ::JWKSet.loader` does the lookup above for
+you: pass it to ruby-jwt's `jwks:` option with the algorithms you
+accept, and a newly published key is picked up as soon as a token names
+it, unless the JWKS was fetched less than ten seconds before
+(`min_refresh_interval:`; see "Fetching a remote JWKS" in the
+[README](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#fetching-a-remote-jwks)).
+
+```ruby
+JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
+
+def verify(token)
+  payload, = JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: JWKS)
+  payload
+rescue JWT::PQ::JWKSFetchError, JWT::PQ::KeyError => e
+  # JWKS unreachable or malformed: fail as a verification error, not a 500.
+  raise JWT::DecodeError, "could not load verification keys: #{e.message}"
+end
+```
+
+Keep the `rescue`: when the JWKS cannot be fetched, `JWT.decode` raises
+`JWT::PQ::JWKSFetchError` (or `JWT::PQ::KeyError` for a malformed
+document), which is not a `JWT::DecodeError`. Rescue those two only, not
+`JWT::PQ::Error`, which also covers `JWT::PQ::BackendError`: a backend
+that cannot run on the host should surface as an error, not as rejected
+tokens.
+
+Unlike `pq_keys[kid]` above, the loader matches a token's `kid` against
+each member's `kid` exactly as written: a token whose `kid` is the RFC
+9278 URI form of the thumbprint (`key.jwk_thumbprint_uri`) only verifies
+if the JWKS member's `kid` is that URI too. Tokens without a `kid` do
+not work this way either: ruby-jwt needs the `kid` to pick the key.
+
 ### 4. Switch the issuer
 
 ```ruby

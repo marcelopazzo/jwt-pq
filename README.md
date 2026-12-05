@@ -298,34 +298,118 @@ JWT::PQ::JWKSet.import(body, strict: true)
 JWT::PQ::JWKSet.fetch(url, strict: true)
 ```
 
+`JWKSet.loader` keeps classical members (see below), so there
+`strict: true` applies to `AKP` members only: one with an `alg` jwt-pq
+does not support raises instead of being left out, and other members are
+left to ruby-jwt.
+
 ### Fetching a remote JWKS
 
 For consuming a JWKS from an identity provider or sibling service,
-`JWT::PQ::JWKSet.fetch` wraps `Net::HTTP` with a TTL cache and
-`ETag`-based revalidation:
+pass `JWT::PQ::JWKSet.loader` to ruby-jwt's `jwks:` option. It fetches
+the document over HTTPS, caches it, and picks up keys the issuer
+rotates in:
+
+```ruby
+# Build it once, at boot, and reuse it for every decode.
+JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
+
+def verify(token)
+  payload, = JWT.decode(token, nil, true, algorithms: %w[ML-DSA-65 EdDSA], jwks: JWKS)
+  payload
+rescue JWT::PQ::JWKSFetchError, JWT::PQ::KeyError => e
+  # JWKS unreachable or malformed: fail as a verification error, not a 500.
+  raise JWT::DecodeError, "could not load verification keys: #{e.message}"
+end
+```
+
+List in `algorithms:` the algorithms you accept, from your own
+configuration. ruby-jwt finds the key by the token's `kid` and verifies
+the signature with it.
+
+`JWT.decode` raises the loader's own errors as they are: when nothing
+usable is cached and the fetch fails, it raises
+`JWT::PQ::JWKSFetchError`, or `JWT::PQ::KeyError` for a malformed
+document, and neither is a `JWT::DecodeError`. Rescue those two as
+above, or a JWKS outage becomes an error in your application rather than
+a rejected token. Do not rescue `JWT::PQ::Error` here: it also covers
+`JWT::PQ::BackendError` (and `LiboqsError`), which means the ML-DSA
+backend cannot run on this host, and turning that into a rejected token
+would hide it behind 401s.
+
+The set holds every member of the document that ruby-jwt can use, not
+only the ML-DSA ones, so one JWKS can carry classical and ML-DSA keys
+during a migration. RSA and EC keys work out of the box; Ed25519 (`OKP`)
+keys need the `jwt-eddsa` gem. Members ruby-jwt cannot build (an unknown
+`kty` or curve, a malformed classical key) are left out; a malformed
+`AKP` member raises `JWT::PQ::KeyError`. Private key members (`priv`,
+`d`, …) are dropped, and symmetric (`oct`) members are left out
+entirely: a shared secret in a published JWKS would let anyone forge
+HMAC tokens. ruby-jwt takes the first member whose `kid` matches, so
+give every member its own `kid`.
+
+ruby-jwt compares the token's `kid` with each member's `kid` as written.
+`JWKSet#[]` also accepts the RFC 9278 URI form of a thumbprint, but the
+loader does not: a token whose `kid` is
+`urn:ietf:params:oauth:jwk-thumbprint:sha-256:…` only matches a member
+whose `kid` is that same URI. A member without `kid` gets one from
+ruby-jwt's `kid_generator`: the RFC 7638 thumbprint for an `AKP` member,
+and for an `OKP` member with jwt-eddsa, but for an RSA or EC member
+ruby-jwt's default (`:key_digest`), which is not the thumbprint.
+
+Load JWK extensions such as `jwt-eddsa` at boot. A member whose `kty`
+no loaded class supports is left out; if an extension is loaded later,
+the set is built again on the next decode and picks it up.
+
+Use one `strict:` mode per URL. The loader's lenient and `strict: true`
+modes keep separate cache entries, and a forced refresh updates only its
+own, while the rate limit is shared per URL. With `loader(url)` and
+`loader(url, strict: true)` in one process, a rotated key that one of
+them has picked up can take up to `cache_ttl` to reach the other.
+
+**Key rotation.** When a token's `kid` is not in the cached set, ruby-jwt
+asks the loader again with `invalidate: true`, and the loader revalidates
+the document with a conditional GET even inside `cache_ttl`, so a token
+signed with a newly published key verifies at once. That `kid` comes
+from a token whose signature has not been checked yet, so these forced
+refreshes are rate limited: at most one per URL every
+`min_refresh_interval` seconds (default 10), counted from the last
+forced refresh of that URL by any loader, or the last fetch of the set
+the loader uses. Tokens with unknown `kid`s inside the interval fail
+without a request, and other threads get the cached set while a forced
+refresh is in flight. This also holds with `cache_ttl: 0`, where every
+decode fetches the document once. If a forced refresh fails while the cached set is still
+inside `cache_ttl`, the cached set is kept and the error is not
+reported (not even to `on_stale`); the token fails with ruby-jwt's
+"Could not find public key".
+
+`JWT::PQ::JWKSet.fetch` is the same fetch and cache returning a
+`JWT::PQ::JWKSet`, for code that looks keys up itself:
 
 ```ruby
 jwks = JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
-
-_payload, header = JWT.decode(token, nil, false)
-key = jwks[header["kid"]] or raise "unknown kid"
-payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
+key = jwks[key_id] or raise "unknown kid"
 ```
 
-The cache is process-global and keyed by URL (and by `strict`, so a
-strict and a lenient caller each keep their own entry). Repeated calls inside
+Both share one process-global cache, keyed by URL (and by `strict`, so a
+strict and a lenient caller each keep their own entry; the loader's
+`strict: true` means something else, so it keeps its own entry too, and
+using `fetch(url, strict: true)` next to `loader(url, strict: true)`
+fetches the document twice). Repeated calls inside
 the TTL window (default: 300 s) return the cached set without touching
 the network. Once the TTL expires, the next call issues a conditional
 GET with `If-None-Match`; a `304 Not Modified` refreshes the cache
-timestamp without re-parsing. Tune via kwargs:
+timestamp without re-parsing. Tune via kwargs, which `loader` and
+`fetch` both take (`min_refresh_interval:` is for `loader` only):
 
 ```ruby
-JWT::PQ::JWKSet.fetch(url,
-  cache_ttl: 600,         # seconds; default 300
-  timeout: 3,             # read timeout; default 5
-  open_timeout: 3,        # connect timeout; default 5
-  max_body_bytes: 65_536, # response body cap; default 1 MB
-  allow_http: false)      # reject plain http:// (default)
+JWT::PQ::JWKSet.loader(url,
+  cache_ttl: 600,           # seconds; default 300
+  timeout: 3,               # read timeout; default 5
+  open_timeout: 3,          # connect timeout; default 5
+  max_body_bytes: 65_536,   # response body cap; default 1 MB
+  allow_http: false,        # reject plain http:// (default)
+  min_refresh_interval: 10) # seconds between forced refreshes; default 10
 ```
 
 Defense-in-depth defaults: HTTPS only, redirects rejected, body capped
