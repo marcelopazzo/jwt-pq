@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- When the vendored liboqs exists but cannot be loaded, the `LiboqsError` names its path and the original error instead of saying the library was not found, and says how to install from source (`gem install jwt-pq --platform ruby`, or `force_ruby_platform: true` in a Gemfile) for a precompiled gem that does not fit the system (#86)
+
 ## [0.10.0] - 2026-12-05
 
 ### Changed

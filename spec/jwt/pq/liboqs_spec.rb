@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "tmpdir"
 
 # These examples exercise the liboqs FFI layer, which is not loaded on
 # the OpenSSL backend.
@@ -83,6 +85,18 @@ RSpec.describe JWT::PQ::LibOQS do
         expect(described_class.load_error_message(error)).to include("vendored", "reinstall", "dlopen failed")
       end
 
+      it "names the bundled library it could not load, instead of saying it is missing" do
+        message = described_class.load_error_message(error)
+        expect(message).to include("Could not load the liboqs library bundled with jwt-pq (/vendored/liboqs.so)")
+        expect(message).not_to include("not found", "may not have been compiled")
+      end
+
+      it "explains how to install from source when a precompiled gem cannot load it" do
+        message = described_class.load_error_message(error)
+        expect(message).to include("precompiled", "C library of this system is older",
+                                   "gem install jwt-pq --platform ruby", "force_ruby_platform: true")
+      end
+
       it "names the vendored library when it lacks the signature API" do
         message = described_class.missing_symbol_message(error)
         expect(message).to include("/vendored/liboqs.so", "Reinstall jwt-pq")
@@ -92,6 +106,12 @@ RSpec.describe JWT::PQ::LibOQS do
 
     context "when the system library is used" do
       before { allow(described_class).to receive(:vendored_lib_path).and_return(nil) }
+
+      it "says the vendored library may not have been compiled when no library loads" do
+        message = described_class.load_error_message(error)
+        expect(message).to include("liboqs not found", "may not have been compiled", "dlopen failed")
+        expect(message).not_to include("precompiled")
+      end
 
       it "names the system library when it lacks the signature API" do
         message = described_class.missing_symbol_message(error)
@@ -119,7 +139,7 @@ RSpec.describe JWT::PQ::LibOQS do
   # fresh interpreter with OQS_LIB pointing somewhere unusable and check
   # that the failure surfaces as a jwt-pq error, not a raw FFI one.
   describe "loading in a fresh process" do
-    def load_with(oqs_lib)
+    def load_with(oqs_lib, lib_dir: File.expand_path("../../../lib", __dir__))
       script = <<~'SCRIPT'
         begin
           require "jwt/pq"
@@ -131,7 +151,6 @@ RSpec.describe JWT::PQ::LibOQS do
           puts "#{e.class}: #{e.message}"
         end
       SCRIPT
-      lib_dir = File.expand_path("../../../lib", __dir__)
       output, = Open3.capture2e({ "OQS_LIB" => oqs_lib }, RbConfig.ruby, "-I", lib_dir, "-e", script)
       output
     end
@@ -146,6 +165,26 @@ RSpec.describe JWT::PQ::LibOQS do
       output = load_with(FFI::Library::LIBC)
       expect(output).to start_with("LiboqsError: liboqs was loaded from the library named by OQS_LIB")
       expect(output).to include("OQS_SIG_new")
+    end
+
+    # A copy of lib/ whose vendored library is not a loadable library, as
+    # a precompiled gem for another platform or a newer C library would be.
+    it "raises LiboqsError naming the vendored library when it cannot be loaded" do
+      Dir.mktmpdir("jwt-pq-lib") do |dir|
+        lib_dir = File.expand_path("../../../lib", __dir__)
+        FileUtils.cp_r(Dir.glob(File.join(lib_dir, "*")), dir)
+        vendor_lib = File.join(dir, "jwt", "pq", "vendor", "lib")
+        FileUtils.rm_rf(File.join(dir, "jwt", "pq", "vendor"))
+        FileUtils.mkdir_p(vendor_lib)
+        File.write(File.join(vendor_lib, "liboqs.so"), "not a shared library")
+
+        # Under bundle exec the checkout's lib/ is on the load path too, and
+        # Ruby warns about constants defined twice before the result.
+        output = load_with("", lib_dir: dir)
+        expect(output[/^\w+Error: .*/m]).to start_with("LiboqsError: Could not load the liboqs library bundled with jwt-pq " \
+                                                       "(#{File.join(vendor_lib, "liboqs.so")})")
+        expect(output).to include("gem install jwt-pq --platform ruby")
+      end
     end
 
     it "loads the vendored library when OQS_LIB is empty" do
