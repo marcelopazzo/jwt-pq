@@ -525,48 +525,50 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
         .to eq([[JWT::JWK::RSA, "rsa-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
     end
 
-    it "builds the set again when a JWK extension is loaded after the first call" do
-      publish({ "kty" => "X-JWT-PQ-SPEC", "kid" => "ext-1" }, akp(key))
-      expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
-      first = jwks.call.keys.first
+    context "when a JWK class is loaded after the first call" do
+      # Every JWK class registers itself in JWT::JWK.classes when it is
+      # defined, and stub_const removes only the constant, so each class
+      # is taken out of ruby-jwt's registry again after the example.
+      let(:jwk_classes) { [] }
 
-      extension = Class.new(JWT::JWK::KeyBase) do
-        def initialize(key, params = nil, options = {})
-          super(options, key.transform_keys(&:to_sym).merge(params || {}))
+      after { jwk_classes.each { |klass| JWT::JWK.classes.delete(klass) } }
+
+      def jwk_class(kty, parent = JWT::JWK::KeyBase)
+        klass = Class.new(parent) do
+          def initialize(key, params = nil, options = {})
+            super(options, key.transform_keys(&:to_sym).merge(params || {}))
+          end
+
+          def verify_key = :spec_key
+          def members = { kty: self[:kty] }
+          def key_digest = "spec"
         end
-
-        def verify_key = :spec_key
-        def members = { kty: self[:kty] }
-        def key_digest = "spec"
+        jwk_classes << klass
+        klass.const_set(:KTYS, [kty].freeze)
+        klass
       end
-      extension.const_set(:KTYS, ["X-JWT-PQ-SPEC"].freeze)
-      stub_const("JwtPqSpecExtensionJWK", extension)
 
-      expect(members(jwks.call)).to eq([[extension, "ext-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
-      expect(jwks.call.keys.last).not_to equal(first)
-      expect(endpoint[:requests].size).to eq(1)
-    end
+      it "builds the set again when a JWK extension is loaded" do
+        publish({ "kty" => "X-JWT-PQ-SPEC", "kid" => "ext-1" }, akp(key))
+        expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+        first = jwks.call.keys.first
 
-    it "builds the set again when a JWK class that subclasses another one is loaded later" do
-      base = Class.new(JWT::JWK::KeyBase) do
-        def initialize(key, params = nil, options = {})
-          super(options, key.transform_keys(&:to_sym).merge(params || {}))
-        end
+        extension = jwk_class("X-JWT-PQ-SPEC")
 
-        def verify_key = :spec_key
-        def members = { kty: self[:kty] }
-        def key_digest = "spec"
+        expect(members(jwks.call)).to eq([[extension, "ext-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+        expect(jwks.call.keys.last).not_to equal(first)
+        expect(endpoint[:requests].size).to eq(1)
       end
-      base.const_set(:KTYS, ["X-JWT-PQ-SPEC-BASE"].freeze)
-      stub_const("JwtPqSpecBaseJWK", base)
-      publish({ "kty" => "X-JWT-PQ-SPEC-CHILD", "kid" => "child-1" }, akp(key))
-      expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
 
-      child = Class.new(base)
-      child.const_set(:KTYS, ["X-JWT-PQ-SPEC-CHILD"].freeze)
-      stub_const("JwtPqSpecChildJWK", child)
+      it "builds the set again when the new class subclasses another JWK class" do
+        base = jwk_class("X-JWT-PQ-SPEC-BASE")
+        publish({ "kty" => "X-JWT-PQ-SPEC-CHILD", "kid" => "child-1" }, akp(key))
+        expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
 
-      expect(members(jwks.call)).to eq([[child, "child-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+        child = jwk_class("X-JWT-PQ-SPEC-CHILD", base)
+
+        expect(members(jwks.call)).to eq([[child, "child-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+      end
     end
 
     it "keeps members marked use: enc, as JWKSet.import does" do
