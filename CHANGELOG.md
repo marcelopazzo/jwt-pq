@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `Key#public_key` returns a frozen, binary-encoded String that the key owns: the key keeps its own copy of the bytes passed to `Key.new` or `Key.from_public_key`. A caller that changed either String in place used to make the key inconsistent, with `JWK#export` and `Key#to_pem` emitting the changed bytes under the old memoized `kid` while verification kept using the original key. Code that modified the String `#public_key` returned now raises `FrozenError`; work on a copy (`key.public_key.dup`) instead (#PRNUM)
+- `Key#public_key` returns a frozen, binary-encoded String that the key owns: the key keeps its own copy of the bytes passed to `Key.new` or `Key.from_public_key`. A caller that changed either String in place used to make the key inconsistent, with `JWK#export` and `Key#to_pem` emitting the changed bytes under the old memoized `kid` while verification kept using the original key. Code that modified the String `#public_key` returned now raises `FrozenError`; work on a copy (`key.public_key.dup`) instead (#120)
 
 ## [0.8.0] - 2026-12-04
 
