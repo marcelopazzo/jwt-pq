@@ -224,11 +224,12 @@ module JWT
       # revalidation, and `stale_if_error:` for serving the last good set
       # when a refresh fails).
       #
-      # @example Verify a token using a remote JWKS
+      # To verify tokens, prefer {.loader} with ruby-jwt's `jwks:` option:
+      # it also picks up rotated keys and keeps classical members.
+      #
+      # @example Look up a key from a remote JWKS
       #   jwks = JWT::PQ::JWKSet.fetch("https://issuer.example/.well-known/jwks.json")
-      #   _payload, header = JWT.decode(token, nil, false)
-      #   key = jwks[header["kid"]] or raise "unknown kid"
-      #   payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
+      #   key = jwks[key_id] or raise "unknown kid"
       #
       # By default, members with unknown `kty`/`alg` in the fetched
       # body are skipped (see {.import}); pass `strict: true` to make
