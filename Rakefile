@@ -30,7 +30,8 @@ end
 
 # `rake release` publishes the platform gems first and the source gem
 # last. The release workflow puts them in pkg/; without all of them the
-# release stops before anything is pushed.
+# release stops before any gem is pushed (the git tag, which Bundler
+# pushes earlier, already exists when the workflow runs).
 Rake::Task["release:rubygem_push"].enhance(["release:native_gems"])
 
 task default: :spec
