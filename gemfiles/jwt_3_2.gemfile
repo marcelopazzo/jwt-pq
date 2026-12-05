@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
-# The test suite against the oldest ruby-jwt 3.x (see the ruby-jwt job in
-# .github/workflows/ci.yml), with the oldest jwt-eddsa as well. Run with:
-#   BUNDLE_GEMFILE=gemfiles/jwt_3_0.gemfile bundle exec rspec
+# The test suite against the oldest supported ruby-jwt, 3.2 (see the ruby-jwt
+# job in .github/workflows/ci.yml), with the oldest jwt-eddsa as well. Run with:
+#   BUNDLE_GEMFILE=gemfiles/jwt_3_2.gemfile bundle exec rspec
 
 source "https://rubygems.org"
 
 gemspec path: ".."
 
-gem "jwt", "~> 3.0.0"
+gem "jwt", "~> 3.2.0"
 
 gem "rake"
 gem "rspec", "~> 3.13"
