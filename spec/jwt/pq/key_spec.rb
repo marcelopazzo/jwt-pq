@@ -356,6 +356,73 @@ RSpec.describe JWT::PQ::Key do
     end
   end
 
+  describe "#public_key immutability" do
+    let(:full) { described_class.generate(:ml_dsa_44) }
+
+    def flip_first_byte(string)
+      string.setbyte(0, string.getbyte(0) ^ 1)
+    end
+
+    it "returns a frozen, binary String" do
+      expect(full.public_key).to be_frozen
+      expect(full.public_key.encoding).to eq(Encoding::BINARY)
+      expect { flip_first_byte(full.public_key) }.to raise_error(FrozenError)
+    end
+
+    it "stores a binary copy of a String given in another encoding" do
+      utf8 = full.public_key.dup.force_encoding(Encoding::UTF_8)
+      key = described_class.from_public_key(:ml_dsa_44, utf8)
+
+      expect(key.public_key.encoding).to eq(Encoding::BINARY)
+      expect(utf8.encoding).to eq(Encoding::UTF_8)
+      expect(key.public_key).to eq(full.public_key)
+    end
+
+    it "accepts a frozen String" do
+      key = described_class.from_public_key(:ml_dsa_44, full.public_key.dup.freeze)
+
+      expect(key.public_key).to eq(full.public_key)
+      expect(key.verify("m", full.sign("m"))).to be true
+    end
+
+    {
+      "Key.new" => ->(alg, pub) { described_class.new(algorithm: alg, public_key: pub) },
+      "Key.from_public_key" => ->(alg, pub) { described_class.from_public_key(alg, pub) }
+    }.each do |name, build|
+      it "is not changed by mutating the String passed to #{name}" do
+        input = full.public_key.dup
+        key = instance_exec(:ml_dsa_44, input, &build)
+        thumbprint = key.jwk_thumbprint
+        pem = key.to_pem
+
+        flip_first_byte(input)
+
+        expect(key.public_key).to eq(full.public_key)
+        expect(key.jwk_thumbprint).to eq(thumbprint)
+        expect(key.to_pem).to eq(pem)
+        exported = JWT::PQ::JWK.new(key).export
+        expect(exported[:kid]).to eq(JWT::PQ::JWK.compute_thumbprint(key.algorithm, full.public_key))
+        expect(JWT::PQ::JWK.import(exported).verify("m", full.sign("m"))).to be true
+      end
+    end
+
+    it "is frozen for keys from generate, a public PEM and a public JWK" do
+      keys = [full, described_class.from_pem(full.to_pem), JWT::PQ::JWK.import(JWT::PQ::JWK.new(full).export)]
+
+      expect(keys.map { |k| k.public_key.frozen? }).to all(be true)
+    end
+
+    it "is frozen for keys from from_seed, a private PEM and a private JWK", :seed_keygen do
+      keys = [
+        described_class.from_seed(:ml_dsa_44, "\x01".b * 32),
+        described_class.from_pem(full.private_to_pem),
+        JWT::PQ::JWK.import(JWT::PQ::JWK.new(full).export(include_private: true))
+      ]
+
+      expect(keys.map { |k| k.public_key.frozen? }).to all(be true)
+    end
+  end
+
   describe "private key handle" do
     it "holds no private key for verification-only keys" do
       full = described_class.generate(:ml_dsa_44)

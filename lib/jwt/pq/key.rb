@@ -45,7 +45,11 @@ module JWT
       # @return [String] canonical algorithm name (`"ML-DSA-44"`, `"ML-DSA-65"`, or `"ML-DSA-87"`).
       attr_reader :algorithm
 
-      # @return [String] raw public key bytes.
+      # Raw public key bytes: a frozen, binary-encoded copy that the key
+      # owns. The String passed to {.new} or {.from_public_key} is copied,
+      # so changing it afterwards does not change the key.
+      #
+      # @return [String] raw public key bytes (frozen, binary encoding).
       attr_reader :public_key
 
       # @return [String, nil] raw private (secret) key bytes, or nil for
@@ -87,7 +91,7 @@ module JWT
       def initialize(algorithm:, public_key:, private_key: nil)
         @algorithm = resolve_algorithm(algorithm)
         @ml_dsa = Backend.ml_dsa(@algorithm)
-        @public_key = public_key
+        @public_key = own_public_key(public_key)
         @private_key = private_key
         @op_mutex = Mutex.new
 
@@ -611,6 +615,14 @@ module JWT
       def attach_seed(seed)
         @seed = seed
         ObjectSpace.define_finalizer(self, self.class.send(:seed_finalizer_for, seed))
+      end
+
+      # A frozen binary copy of the public key bytes, so neither the
+      # caller's String nor the one {#public_key} returns can change the
+      # bytes behind the key's thumbprint, exports and backend handle.
+      # Anything other than a String is kept as given for {#validate!}.
+      def own_public_key(bytes)
+        bytes.is_a?(String) ? bytes.b.freeze : bytes
       end
 
       def validate!
