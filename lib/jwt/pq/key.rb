@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "openssl"
-require "pqc_asn1"
 require "securerandom"
 
 module JWT
@@ -32,14 +31,14 @@ module JWT
         ml_dsa_87: "ML-DSA-87"
       }.freeze
 
-      # Algorithm name → ASN.1 OID.
+      # Algorithm name → ASN.1 OID, in dotted form (RFC 9881 §2).
       ALGORITHM_OIDS = {
-        "ML-DSA-44" => PqcAsn1::OID::ML_DSA_44,
-        "ML-DSA-65" => PqcAsn1::OID::ML_DSA_65,
-        "ML-DSA-87" => PqcAsn1::OID::ML_DSA_87
+        "ML-DSA-44" => "2.16.840.1.101.3.4.3.17",
+        "ML-DSA-65" => "2.16.840.1.101.3.4.3.18",
+        "ML-DSA-87" => "2.16.840.1.101.3.4.3.19"
       }.freeze
 
-      # ASN.1 OID → algorithm name.
+      # ASN.1 OID in dotted form → algorithm name.
       OID_TO_ALGORITHM = ALGORITHM_OIDS.invert.freeze
 
       PUBLIC_PEM_BEGIN = "-----BEGIN PUBLIC KEY-----"
@@ -317,7 +316,7 @@ module JWT
         return from_private_pem(pem_string) if private_pem?(pem_string)
 
         info = parse_public_pem(pem_string)
-        new(algorithm: resolve_oid!(info.oid), public_key: info.key)
+        new(algorithm: resolve_spki_algorithm!(info, "Unknown OID in PEM"), public_key: info.key)
       end
 
       # Import a Key from separate public and private PEM strings.
@@ -351,8 +350,7 @@ module JWT
         raise KeyError, "Expected a public key PEM, got a private key PEM" if private_pem?(public_pem)
 
         info = parse_public_pem(public_pem, expected: "a PUBLIC KEY block")
-        alg = OID_TO_ALGORITHM[info.oid]
-        raise KeyError, "Unknown OID in public PEM: #{info.oid.dotted}" unless alg
+        alg = resolve_spki_algorithm!(info, "Unknown OID in public PEM")
 
         check_sizes!(alg, info.key, nil)
         [alg, info.key]
@@ -362,9 +360,7 @@ module JWT
       #
       # @return [String] a `-----BEGIN PUBLIC KEY-----` PEM document.
       def to_pem
-        oid = ALGORITHM_OIDS[@algorithm]
-        der = PqcAsn1::DER.build_spki(oid, @public_key)
-        PqcAsn1::PEM.encode(der, "PUBLIC KEY")
+        PEM.encode(SPKI.build(@algorithm, @public_key), "PUBLIC KEY")
       end
 
       # Export the private key as an RFC 9881 PKCS#8 PEM string.
@@ -392,7 +388,7 @@ module JWT
             else
               PKCS8.build(@algorithm, expanded_key: @private_key, public_key: @public_key)
             end
-          PqcAsn1::PEM.encode(der, "PRIVATE KEY")
+          PEM.encode(der, "PRIVATE KEY")
         ensure
           PKCS8.wipe(der)
         end
@@ -409,8 +405,11 @@ module JWT
       end
 
       # @api private
-      def self.resolve_oid!(oid)
-        OID_TO_ALGORITHM[oid] || raise(KeyError, "Unknown OID in PEM: #{oid.dotted}")
+      def self.resolve_spki_algorithm!(info, unknown_message)
+        algorithm = PKCS8::OIDS.key(info.oid_bytes) || raise(KeyError, "#{unknown_message}: #{info.oid}")
+        raise KeyError, "Invalid public key PEM: ML-DSA AlgorithmIdentifier must not have parameters" if info.parameters
+
+        algorithm
       end
 
       # @api private
@@ -420,29 +419,19 @@ module JWT
 
       # @api private
       #
-      # Parse a non-private PEM as an SPKI with pqc_asn1. The first PEM
-      # block in the input must be a `PUBLIC KEY` block: PEM.decode
-      # reads the first block and raises PEMError when its label is
-      # another one (such as `ENCRYPTED PRIVATE KEY`), even if a
-      # `PUBLIC KEY` block follows. Its body is then parsed as an SPKI
-      # only, so nothing but a public key info comes back. pqc_asn1's
-      # errors become KeyError, so neither another label nor bad base64
-      # or DER surfaces as a pqc_asn1 error. pqc_asn1 0.1.2 raises
-      # ArgumentError for a malformed OID inside an otherwise
-      # well-formed SPKI, and OIDError is not a ParseError. The rescue
-      # covers only this pure parse of in-memory bytes, which never
-      # reaches the ML-DSA backend.
+      # Parse a non-private PEM as an SPKI. The first PEM block in the
+      # input must be a `PUBLIC KEY` block, even if a `PUBLIC KEY` block
+      # follows one with another label (such as `ENCRYPTED PRIVATE KEY`),
+      # and its body must be an SPKI. Every parse error is a KeyError; this
+      # pure parse of in-memory bytes never reaches the ML-DSA backend.
       def self.parse_public_pem(pem_string, expected: "a PUBLIC KEY or PRIVATE KEY block")
         raise KeyError, "Invalid PEM: expected #{expected}" unless pem_string.b.include?(PUBLIC_PEM_BEGIN)
 
         begin
-          info = PqcAsn1::DER.parse_spki(PqcAsn1::PEM.decode(pem_string, "PUBLIC KEY"))
-        rescue PqcAsn1::Error, ArgumentError => e
+          SPKI.parse(PEM.decode_first(pem_string, "PUBLIC KEY"))
+        rescue KeyError => e
           raise KeyError, "Invalid public key PEM: #{e.message}"
         end
-        return info if info.is_a?(PqcAsn1::DER::KeyInfo) && info.format == :spki
-
-        raise KeyError, "Invalid public key PEM: expected a PUBLIC KEY block"
       end
 
       # @api private
@@ -624,7 +613,7 @@ module JWT
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
       end
 
-      private_class_method :resolve_algorithm, :resolve_oid!, :read_public_pem, :check_pem_string!, :parse_public_pem,
+      private_class_method :resolve_algorithm, :resolve_spki_algorithm!, :read_public_pem, :check_pem_string!, :parse_public_pem,
                            :private_pem?, :from_private_pem,
                            :read_private_pem, :from_pkcs8_contents, :pkcs8_public_key, :from_pkcs8_seed, :from_pkcs8_without_seed_keygen,
                            :from_pkcs8_expanded,

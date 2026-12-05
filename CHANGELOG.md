@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Hybrid mode docs and messages name the gem it actually needs: the README, the post-install message and the `MissingDependencyError` raised by `HybridKey` now say to add `ed25519`, instead of `jwt-eddsa`. jwt-pq has never depended on `jwt-eddsa`; it still works, since it depends on `ed25519` (#125)
+- `Key.from_pem` and `Key.from_pem_pair` reject an ML-DSA public key PEM whose AlgorithmIdentifier carries parameters, which RFC 9881 forbids and which were ignored before, as private key PEMs already did. The OID must also be in its canonical DER encoding: an ML-DSA OID with a non-minimally encoded arc was accepted before (#86)
+
+### Removed
+
+- **Breaking:** the `pqc_asn1` dependency. jwt-pq reads and writes SPKI public-key PEMs itself, as it already did for private keys, so on the OpenSSL backend no runtime dependency of jwt-pq needs a C compiler where `ffi` installs from a precompiled platform gem (it ships them for common Linux, macOS and Windows platforms). `Key#to_pem` and `Key#private_to_pem` write the same bytes as before. `Key::ALGORITHM_OIDS` and `Key::OID_TO_ALGORITHM` now hold the OIDs as dotted Strings (such as `"2.16.840.1.101.3.4.3.17"`) instead of `PqcAsn1::OID` objects, and code that relied on jwt-pq to load `pqc_asn1` must require it itself (#86)
 
 ## [0.9.0] - 2026-12-05
 

@@ -72,8 +72,10 @@ Break one of these only with the maintainer's explicit decision.
   `KeyError` to `NoMethodError`.
 - **Examples pin `algorithms:`** from configuration, never from the token.
 - **Rails features do not belong here.** They go in a separate gem.
-- A C compiler is always required (`pqc_asn1` is native), and hybrid mode
-  needs only the `ed25519` gem; `jwt-eddsa` is a test dependency.
+- jwt-pq reads and writes its DER and PEM itself (`pkcs8.rb`, `spki.rb`,
+  `pem.rb`): do not add a native dependency for it. A C compiler is needed
+  for the liboqs build, not on the OpenSSL backend. Hybrid mode needs only
+  the `ed25519` gem; `jwt-eddsa` is a test dependency.
 - Supported: Ruby 3.2 and later, ruby-jwt 3.x. The hybrid `EdDSA+ML-DSA-*`
   format is experimental and frozen: it does not change, and a standard
   composite format would be added under its own `alg` names.
