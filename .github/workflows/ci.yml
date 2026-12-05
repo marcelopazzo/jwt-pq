@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        jwt: ["3_0", "latest"]
+        jwt: ["3_2", "latest"]
     env:
       BUNDLE_GEMFILE: ${{ github.workspace }}/gemfiles/jwt_${{ matrix.jwt }}.gemfile
     steps:

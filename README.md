@@ -206,7 +206,7 @@ JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: jwks)
 `export` omits `priv` unless you pass `include_private: true`. The key
 members (`kty`, `alg`, `pub`, `priv`) cannot be overridden; `alg` may be
 restated, and descriptive members such as `use` and a `kid` of your own
-are kept. Works with ruby-jwt 3.0 and later.
+are kept. Works with ruby-jwt 3.2 and later.
 
 `JWT::PQ::JWK` is the lower-level codec, with the same RFC 9964 encoding:
 
