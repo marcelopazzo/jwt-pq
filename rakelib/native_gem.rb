@@ -37,6 +37,9 @@ module NativeGem
 
   REPUSH_MESSAGE = "Repushing of gem versions is not allowed"
 
+  # The signer rubygems/release-gem uses for the source gem.
+  SIGSTORE_CLI = "sigstore-cli:0.2.3"
+
   module_function
 
   # The file name JWT::PQ::LibOQS expects on that platform.
@@ -136,15 +139,28 @@ module NativeGem
 
   # Pushes every platform gem of that version to RubyGems. All of them are
   # checked before the first push. A gem that is already there is skipped,
-  # so that a release that failed halfway can be run again.
+  # so that the failed jobs of a release can be run again.
   def push_all(version, dir: File.join(ROOT, "pkg"))
     files = release_files(version, dir)
     files.each { |platform, file| verify!(file, version, platform) }
     files.each_value { |file| push(file) }
   end
 
+  # Signs the gem with Sigstore, using the workflow's OIDC identity, and
+  # returns the path of the bundle. A gem that cannot be signed is not
+  # pushed: a published version cannot be given an attestation later.
+  def attest(file)
+    bundle = "#{file}.sigstore.json"
+    env = defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h
+    output, status = Open3.capture2e(env, "gem", "exec", SIGSTORE_CLI, "sign", file, "--bundle", bundle)
+    puts output
+    raise Error, "could not sign #{file} with Sigstore; nothing was pushed for it" unless status.success? && File.file?(bundle)
+
+    bundle
+  end
+
   def push(file)
-    output, status = Open3.capture2e("gem", "push", file)
+    output, status = Open3.capture2e("gem", "push", file, "--attestation", attest(file))
     puts output
     return if status.success?
     return puts("#{File.basename(file)} is already on RubyGems; skipped.") if output.include?(REPUSH_MESSAGE)

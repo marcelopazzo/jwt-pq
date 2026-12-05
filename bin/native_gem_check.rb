@@ -18,6 +18,7 @@ spec = Gem.loaded_specs.fetch("jwt-pq")
 puts "jwt-pq #{spec.version} (#{spec.platform}) from #{spec.gem_dir}"
 
 check("a platform gem, not the source gem") { spec.platform.to_s != Gem::Platform::RUBY }
+check("a gem RubyGems selects for this platform (#{Gem::Platform.local})") { Gem::Platform.match_spec?(spec) }
 check("no extension") { spec.extensions.empty? }
 check("default backend is liboqs") { JWT::PQ.backend == :liboqs }
 

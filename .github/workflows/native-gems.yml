@@ -68,17 +68,19 @@ jobs:
         with:
           persist-credentials: false
 
-      # --- glibc ---
+      # The library and the gem are built first, with nothing but Ruby's
+      # standard library, cmake and a C compiler. The development gems
+      # (Gemfile.lock is not tracked) are installed only afterwards, to
+      # run the suite, and the gem is checked to be unchanged before it
+      # is uploaded.
 
       - name: Build liboqs in the manylinux_2_28 image
         if: matrix.libc == 'gnu'
         run: |
-          # build.rb needs only Ruby's standard library, cmake and a C
-          # compiler; the image has the last two.
           docker run --rm -v "$PWD:/src" -w /src "$IMAGE" bash -euxo pipefail -c '
             dnf -y -q module enable ruby:3.3
-            dnf -y -q install ruby
-            ldd --version | head -1
+            dnf -y -q install ruby rubygems
+            ldd --version | sed -n 1p
             ruby ext/jwt/pq/build.rb
           '
           sudo chown -R "$(id -u):$(id -g)" lib/jwt/pq/vendor
@@ -96,23 +98,7 @@ jobs:
             exit 1
           fi
 
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        if: matrix.libc != 'musl'
-        with:
-          ruby-version: "3.4"
-          bundler-cache: true
-
-      - name: Run tests against the manylinux library
-        if: matrix.libc == 'gnu'
-        run: bundle exec rspec
-
-      - name: Build the platform gem
-        if: matrix.libc == 'gnu'
-        run: bundle exec rake "gem:native[$PLATFORM]"
-
-      # --- musl ---
-
-      - name: Build liboqs, run tests and build the platform gem in Alpine
+      - name: Build liboqs and the platform gem in Alpine
         if: matrix.libc == 'musl'
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e PLATFORM "$IMAGE" sh -euxc '
@@ -121,25 +107,26 @@ jobs:
             # this, the gemspec git ls-files lists nothing.
             git config --global --add safe.directory /src
             ruby -e "puts Gem::Platform.local"
-            bundle install --jobs 4
-            bundle exec rake compile
-            bundle exec rspec
-            bundle exec rake "gem:native[$PLATFORM]"
+            ruby ext/jwt/pq/build.rb
+            ruby -r ./rakelib/native_gem -e "NativeGem.check_host!(ENV.fetch(%q(PLATFORM))); puts NativeGem.build(ENV.fetch(%q(PLATFORM)))"
           '
           sudo chown -R "$(id -u):$(id -g)" .
 
-      # --- macOS ---
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        if: matrix.libc != 'musl'
+        with:
+          ruby-version: "3.4"
 
       - name: Install build dependencies (macOS)
         if: matrix.libc == 'darwin'
         run: brew install cmake ninja
 
-      - name: Compile liboqs for macOS 11 and later
+      - name: Build liboqs for macOS 11 and later
         if: matrix.libc == 'darwin'
         env:
           # cmake takes the minimum macOS version from this variable.
           MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: bundle exec rake compile
+        run: ruby ext/jwt/pq/build.rb
 
       - name: Check the architecture and minimum macOS version
         if: matrix.libc == 'darwin'
@@ -152,15 +139,10 @@ jobs:
           test "$archs" = "arm64"
           test "$minos" = "11.0"
 
-      - name: Run tests against the macOS library
-        if: matrix.libc == 'darwin'
-        run: bundle exec rspec
-
       - name: Build the platform gem
-        if: matrix.libc == 'darwin'
-        run: bundle exec rake "gem:native[$PLATFORM]"
-
-      # --- every platform ---
+        if: matrix.libc != 'musl'
+        run: |
+          ruby -r ./rakelib/native_gem -e 'NativeGem.check_host!(ENV.fetch("PLATFORM")); puts NativeGem.build(ENV.fetch("PLATFORM"))'
 
       - name: Record checksums
         run: |
@@ -169,6 +151,7 @@ jobs:
             *) lib=$(readlink -f lib/jwt/pq/vendor/lib/liboqs.so) ;;
           esac
           gem=$(ls pkg/jwt-pq-*-"$PLATFORM".gem)
+          shasum -a 256 "$gem" > "$RUNNER_TEMP/gem.sha256"
           {
             echo "### $PLATFORM"
             echo
@@ -176,6 +159,26 @@ jobs:
             shasum -a 256 "$lib" "$gem"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run tests against the library
+        if: matrix.libc != 'musl'
+        run: |
+          bundle install --jobs 4
+          bundle exec rspec
+
+      - name: Run tests against the library in Alpine
+        if: matrix.libc == 'musl'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$IMAGE" sh -euxc '
+            apk add --no-cache build-base git
+            git config --global --add safe.directory /src
+            bundle install --jobs 4
+            bundle exec rspec
+          '
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Check the gem is the one built before the tests
+        run: shasum -a 256 -c "$RUNNER_TEMP/gem.sha256"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

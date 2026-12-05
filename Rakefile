@@ -24,6 +24,9 @@ end
 namespace :release do
   desc "Push the precompiled platform gems in pkg/ to RubyGems"
   task :native_gems do
+    # Bundler skips its own push for these values of gem_push.
+    next if %w[n no nil false off 0].include?(ENV["gem_push"].to_s.downcase)
+
     NativeGem.push_all(JWT::PQ::VERSION)
   end
 end

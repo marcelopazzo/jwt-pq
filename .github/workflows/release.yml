@@ -8,17 +8,35 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    # A tag on a commit with another version would publish platform gems
+    # for that other version before the push of the source gem failed.
+    name: Tag matches the gem version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with JWT::PQ::VERSION
+        run: |
+          version=$(sed -nE 's/^ *VERSION = "(.+)"$/\1/p' lib/jwt/pq/version.rb)
+          echo "tag: $GITHUB_REF_NAME; version.rb: $version"
+          test -n "$version"
+          test "v$version" = "$GITHUB_REF_NAME"
+
   native-gems:
     # Builds, tests and installs the five precompiled platform gems, and
     # uploads them as artifacts.
     name: Precompiled platform gems
+    needs: version
     uses: ./.github/workflows/native-gems.yml
     permissions:
       contents: read
 
   release:
     name: Build and publish gems
-    needs: native-gems
+    needs: [version, native-gems]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -58,7 +76,9 @@ jobs:
           test "$(ls pkg/*.gem | wc -l)" -eq 5
 
       # `rake release` builds the source gem into pkg/ and pushes the five
-      # platform gems before it (see the Rakefile); each push is attested.
+      # platform gems before it (see the Rakefile). Each platform gem is
+      # signed first and is not pushed if signing fails; the action attests
+      # the source gem, and the last step checks all six.
       - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
 
       - name: Check every published gem has an attestation

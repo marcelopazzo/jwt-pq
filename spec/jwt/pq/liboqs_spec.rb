@@ -170,7 +170,9 @@ RSpec.describe JWT::PQ::LibOQS do
     # A copy of lib/ whose vendored library is not a loadable library, as
     # a precompiled gem for another platform or a newer C library would be.
     it "raises LiboqsError naming the vendored library when it cannot be loaded" do
-      Dir.mktmpdir("jwt-pq-lib") do |dir|
+      Dir.mktmpdir("jwt-pq-lib") do |tmp|
+        # The child reports the resolved path: on macOS /var is a symlink.
+        dir = File.realpath(tmp)
         lib_dir = File.expand_path("../../../lib", __dir__)
         FileUtils.cp_r(Dir.glob(File.join(lib_dir, "*")), dir)
         vendor_lib = File.join(dir, "jwt", "pq", "vendor", "lib")

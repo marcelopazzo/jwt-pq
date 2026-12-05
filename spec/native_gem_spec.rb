@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "open3"
 require "rubygems/package"
 require "stringio"
 require "tmpdir"
@@ -165,10 +166,32 @@ RSpec.describe NativeGem do
     let(:pkg) { File.join(tmp, "pkg") }
     let(:success) { instance_double(Process::Status, success?: true) }
     let(:failure) { instance_double(Process::Status, success?: false) }
+    let(:pushed) { [] }
+    let(:signed) { [] }
+    let(:push_results) { {} }
+    let(:unsignable) { [] }
 
     before do
       described_class::PLATFORMS.each { |platform| build(platform, output_dir: pkg) }
-      allow(Open3).to receive(:capture2e).and_return(["Successfully registered gem", success])
+      # Stands in for `gem exec sigstore-cli sign` and `gem push`.
+      allow(Open3).to receive(:capture2e) do |*command|
+        command.shift if command.first.is_a?(Hash)
+        if command[0, 2] == %w[gem exec]
+          sign(command)
+        else
+          pushed << command
+          push_results.fetch(command[2], ["Successfully registered gem", success])
+        end
+      end
+    end
+
+    def sign(command)
+      file = command[4]
+      signed << command
+      return ["no ambient credentials", failure] if unsignable.include?(file)
+
+      File.write(command[6], "{}")
+      ["signed", success]
     end
 
     def capture_stdout
@@ -184,20 +207,49 @@ RSpec.describe NativeGem do
       File.join(pkg, "jwt-pq-#{gem_version}-#{platform}.gem")
     end
 
-    it "pushes every platform gem" do
-      expect { described_class.push_all(version, dir: pkg) }.to output.to_stdout
+    def push_command(platform)
+      ["gem", "push", gem_path(platform), "--attestation", "#{gem_path(platform)}.sigstore.json"]
+    end
 
-      described_class::PLATFORMS.each do |platform|
-        expect(Open3).to have_received(:capture2e).with("gem", "push", gem_path(platform)).once
+    def rewrite_spec(platform)
+      spec = Gem::Package.new(gem_path(platform)).spec
+      yield spec
+      Dir.mktmpdir("jwt-pq-native-rewrite") do |stage|
+        spec.files.each do |file|
+          FileUtils.mkdir_p(File.dirname(File.join(stage, file)))
+          File.write(File.join(stage, file), "")
+        end
+        built = Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Dir.chdir(stage) { Gem::Package.build(spec) } }
+        FileUtils.mv(File.join(stage, built), gem_path(platform))
       end
     end
 
+    it "signs and pushes every platform gem, each with its attestation" do
+      expect { described_class.push_all(version, dir: pkg) }.to output.to_stdout
+
+      expect(pushed).to eq(described_class::PLATFORMS.map { |platform| push_command(platform) })
+      expect(signed).to eq(described_class::PLATFORMS.map do |platform|
+        ["gem", "exec", "sigstore-cli:0.2.3", "sign", gem_path(platform), "--bundle", "#{gem_path(platform)}.sigstore.json"]
+      end)
+    end
+
+    it "does not push a gem it could not sign" do
+      unsignable << gem_path("aarch64-linux-gnu")
+
+      printed = capture_stdout do
+        expect { described_class.push_all(version, dir: pkg) }
+          .to raise_error(NativeGem::Error, /could not sign .*aarch64-linux-gnu\.gem/)
+      end
+      expect(printed).to include("no ambient credentials")
+      expect(pushed).to eq([push_command("x86_64-linux-gnu")])
+    end
+
     it "pushes nothing when a platform gem is missing" do
-      File.delete(gem_path("aarch64-linux-musl"))
+      File.delete(gem_path("arm64-darwin"))
 
       expect { described_class.push_all(version, dir: pkg) }
-        .to raise_error(NativeGem::Error, /jwt-pq-#{Regexp.escape(version)}-aarch64-linux-musl\.gem not found/)
-      expect(Open3).not_to have_received(:capture2e)
+        .to raise_error(NativeGem::Error, /jwt-pq-#{Regexp.escape(version)}-arm64-darwin\.gem not found/)
+      expect(pushed + signed).to be_empty
     end
 
     it "pushes nothing when a file holds a gem of another version" do
@@ -205,35 +257,56 @@ RSpec.describe NativeGem do
 
       expect { described_class.push_all("99.0.0", dir: pkg) }
         .to raise_error(NativeGem::Error, /is jwt-pq #{Regexp.escape(version)} x86_64-linux-gnu, not jwt-pq 99\.0\.0/)
-      expect(Open3).not_to have_received(:capture2e)
+      expect(pushed + signed).to be_empty
     end
 
-    it "pushes nothing when a file holds the gem of another platform" do
-      FileUtils.cp(gem_path("x86_64-linux-musl"), gem_path("x86_64-linux-gnu"))
+    it "pushes nothing when a later file holds the gem of another platform" do
+      FileUtils.cp(gem_path("x86_64-linux-musl"), gem_path("arm64-darwin"))
 
       expect { described_class.push_all(version, dir: pkg) }
-        .to raise_error(NativeGem::Error, /x86_64-linux-musl, not jwt-pq #{Regexp.escape(version)} x86_64-linux-gnu/)
-      expect(Open3).not_to have_received(:capture2e)
+        .to raise_error(NativeGem::Error, /x86_64-linux-musl, not jwt-pq #{Regexp.escape(version)} arm64-darwin/)
+      expect(pushed + signed).to be_empty
+    end
+
+    it "pushes nothing when a gem has an extension to build" do
+      rewrite_spec("arm64-darwin") { |spec| spec.extensions = ["ext/jwt/pq/Rakefile"] }
+
+      expect { described_class.push_all(version, dir: pkg) }.to raise_error(NativeGem::Error, /has an extension to build/)
+      expect(pushed + signed).to be_empty
+    end
+
+    it "pushes nothing when a gem lacks its library" do
+      rewrite_spec("arm64-darwin") { |spec| spec.files -= [described_class.library_path("arm64-darwin")] }
+
+      expect { described_class.push_all(version, dir: pkg) }.to raise_error(NativeGem::Error, /has no .*liboqs\.dylib/)
+      expect(pushed + signed).to be_empty
     end
 
     it "skips a gem that is already on RubyGems, so a failed release can run again" do
-      allow(Open3).to receive(:capture2e).with("gem", "push", gem_path("x86_64-linux-gnu"))
-                                         .and_return(["Repushing of gem versions is not allowed.", failure])
+      push_results[gem_path("x86_64-linux-gnu")] = ["Repushing of gem versions is not allowed.", failure]
 
       expect { described_class.push_all(version, dir: pkg) }.to output(/already on RubyGems; skipped/).to_stdout
-      expect(Open3).to have_received(:capture2e).exactly(described_class::PLATFORMS.size).times
+      expect(pushed.size).to eq(described_class::PLATFORMS.size)
     end
 
     it "stops at a push that fails for another reason" do
-      allow(Open3).to receive(:capture2e).with("gem", "push", gem_path("aarch64-linux-gnu"))
-                                         .and_return(["Access Denied.", failure])
+      push_results[gem_path("aarch64-linux-gnu")] = ["Access Denied.", failure]
 
       printed = capture_stdout do
         expect { described_class.push_all(version, dir: pkg) }
           .to raise_error(NativeGem::Error, /gem push .*aarch64-linux-gnu\.gem failed/)
       end
       expect(printed).to include("Access Denied")
-      expect(Open3).not_to have_received(:capture2e).with("gem", "push", gem_path("x86_64-linux-musl"))
+      expect(pushed).to eq([push_command("x86_64-linux-gnu"), push_command("aarch64-linux-gnu")])
+    end
+  end
+
+  describe "rake release" do
+    it "pushes the platform gems before the source gem" do
+      output, status = Open3.capture2e(Gem.ruby, "-S", "rake", "--prereqs", chdir: File.expand_path("..", __dir__))
+
+      expect(status).to be_success, output
+      expect(output[/^rake release:rubygem_push\n(?: .*\n)*/]).to include("release:native_gems")
     end
   end
 end

@@ -55,8 +55,8 @@ compiler, `make` or CMake.
 |---|---|---|
 | Linux x86_64, glibc | `x86_64-linux-gnu` | glibc 2.28 (RHEL 8 and its rebuilds, Debian 10, Ubuntu 20.04) |
 | Linux aarch64, glibc | `aarch64-linux-gnu` | glibc 2.28 |
-| Linux x86_64, musl (Alpine) | `x86_64-linux-musl` | |
-| Linux aarch64, musl (Alpine) | `aarch64-linux-musl` | |
+| Linux x86_64, musl (Alpine) | `x86_64-linux-musl` | Alpine 3.16 |
+| Linux aarch64, musl (Alpine) | `aarch64-linux-musl` | Alpine 3.16 |
 | macOS, Apple silicon | `arm64-darwin` | macOS 11 |
 
 The library is the same pinned liboqs as the source gem builds, from the same checksummed source and with
