@@ -191,7 +191,6 @@ RSpec.describe JWT::PQ::JWK::AKP do
     end
 
     it "raises an encode error when ruby-jwt signs through a malformed private JWK" do
-      skip "ruby-jwt before 3.2 does not sign through the JWK" unless JWT::JWK::KeyBase.method_defined?(:sign)
       bad = JWT::JWK.import({ "kty" => "AKP", "alg" => "ML-DSA-65", "pub" => "AAAA", "priv" => "A" * 43 })
 
       expect { JWT.encode({}, bad, "ML-DSA-65") }.to raise_error(JWT::EncodeError)
