@@ -2,6 +2,7 @@
 
 require "base64"
 require "json"
+require "openssl"
 
 # Bounded-reproducible fuzz for the untrusted-input parsers.
 #
@@ -174,6 +175,11 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS / PEM input" do
     let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
     let(:labels) { ["PUBLIC KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "RSA PRIVATE KEY", "CERTIFICATE", ""] }
     let(:base64_chars) { [*"A".."Z", *"a".."z", *"0".."9", "+", "/", "=", "!", "-", " ", "\n"] }
+    # A well-formed ENCRYPTED PRIVATE KEY PEM, which pqc_asn1 parses into
+    # something other than a public or private key info.
+    let(:encrypted_pem) do
+      OpenSSL::PKey::EC.generate("prime256v1").private_to_pem(OpenSSL::Cipher.new("aes-256-cbc"), "pw")
+    end
 
     def pem_parts(pem)
       lines = pem.lines
@@ -211,9 +217,22 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS / PEM input" do
         -> { flip_der(pem, r, label) },
         -> { pem.sub(label, labels.sample(random: r)) },
         -> { pem.delete("-") },
-        -> { pem * 2 },
         -> { pem.encode("UTF-16LE") }
-      ] + noise_mutators(label, r)
+      ] + multi_block_mutators(pem, r) + noise_mutators(label, r)
+    end
+
+    def multi_block_mutators(pem, prng)
+      [
+        -> { pem * 2 },
+        -> { prepend_block(pem, prng) }
+      ]
+    end
+
+    # Put a block with another label in front of the valid PEM.
+    def prepend_block(pem, prng)
+      label = (labels - [""]).sample(random: prng)
+      random_block = "-----BEGIN #{label}-----\n#{[random_bytes(prng, 48)].pack("m0")}\n-----END #{label}-----\n"
+      [encrypted_pem, random_block].sample(random: prng) + pem
     end
 
     def noise_mutators(label, prng)

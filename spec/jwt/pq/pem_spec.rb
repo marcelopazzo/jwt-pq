@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "openssl"
+
 RSpec.describe "PEM serialization" do
   JWT::PQ::MlDsa::ALGORITHMS.each_key do |alg_name|
     context "with #{alg_name}" do
@@ -234,6 +236,48 @@ RSpec.describe "PEM serialization" do
       allow(JWT::PQ::Backend).to receive(:ml_dsa).and_raise(JWT::PQ::BackendError, "no backend")
 
       expect { JWT::PQ::Key.from_pem(pem) }.to raise_error(JWT::PQ::BackendError, "no backend")
+    end
+
+    describe "a public PEM with more than one block" do
+      # A real, well-formed ENCRYPTED PRIVATE KEY PEM, which pqc_asn1
+      # would parse into an EncryptedKeyInfo if handed the whole input.
+      let(:encrypted_pem) do
+        OpenSSL::PKey::EC.generate("prime256v1").private_to_pem(OpenSSL::Cipher.new("aes-256-cbc"), "pw")
+      end
+
+      def first_block_not_public
+        {
+          "an ENCRYPTED PRIVATE KEY block, then a PUBLIC KEY block" => encrypted_pem + public_pem,
+          "an ENCRYPTED PRIVATE KEY block, then a bare PUBLIC KEY marker" =>
+            "#{encrypted_pem}-----BEGIN PUBLIC KEY-----\n",
+          "a CERTIFICATE block, then a PUBLIC KEY block" => block("CERTIFICATE") + public_pem
+        }
+      end
+
+      it "raises KeyError from .from_pem when the first block is not a PUBLIC KEY" do
+        first_block_not_public.each do |name, input|
+          expect { JWT::PQ::Key.from_pem(input) }
+            .to raise_error(JWT::PQ::KeyError, /Invalid public key PEM.*PUBLIC KEY/), name
+        end
+      end
+
+      it "raises KeyError from .from_pem_pair when the first public_pem block is not a PUBLIC KEY" do
+        first_block_not_public.each do |name, input|
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: input, private_pem: private_pem) }
+            .to raise_error(JWT::PQ::KeyError, /Invalid public key PEM.*PUBLIC KEY/), name
+        end
+      end
+
+      it "reads the first block when it is a PUBLIC KEY" do
+        input = public_pem + encrypted_pem
+
+        expect(JWT::PQ::Key.from_pem(input).public_key).to eq(key.public_key)
+        expect(JWT::PQ::Key.from_pem_pair(public_pem: input, private_pem: private_pem).private?).to be(true)
+      end
+
+      it "reads a private PEM followed by a public PEM through .from_pem as a private key" do
+        expect(JWT::PQ::Key.from_pem(private_pem + public_pem).private?).to be(true)
+      end
     end
   end
 end

@@ -300,22 +300,16 @@ module JWT
       # @raise [KeyError] if `pem_string` is not a String or not a
       #   well-formed `PUBLIC KEY` or `PRIVATE KEY` PEM (bad markers or
       #   base64, DER that does not parse, another label such as
-      #   `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`), for unknown OIDs, a
-      #   key of the wrong size, malformed or inconsistent private keys,
-      #   or a private PEM without a seed or a public key.
+      #   `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`, also as the first of
+      #   several blocks), for unknown OIDs, a key of the wrong size,
+      #   malformed or inconsistent private keys, or a private PEM
+      #   without a seed or a public key.
       def self.from_pem(pem_string)
         check_pem_string!(pem_string)
         return from_private_pem(pem_string) if private_pem?(pem_string)
 
         info = parse_public_pem(pem_string)
-        alg_name = resolve_oid!(info.oid)
-
-        case info.format
-        when :spki then new(algorithm: alg_name, public_key: info.key)
-        else raise KeyError, "Unsupported PEM: expected a PUBLIC KEY or PRIVATE KEY block (got #{info.format})"
-        end
-      ensure
-        info&.key&.wipe! if info&.format == :pkcs8
+        new(algorithm: resolve_oid!(info.oid), public_key: info.key)
       end
 
       # Import a Key from separate public and private PEM strings.
@@ -351,12 +345,9 @@ module JWT
         info = parse_public_pem(public_pem, expected: "a PUBLIC KEY block")
         alg = OID_TO_ALGORITHM[info.oid]
         raise KeyError, "Unknown OID in public PEM: #{info.oid.dotted}" unless alg
-        raise KeyError, "Expected a public key PEM, got #{info.format}" unless info.format == :spki
 
         check_sizes!(alg, info.key, nil)
         [alg, info.key]
-      ensure
-        info&.key&.wipe! if info&.format == :pkcs8
       end
 
       # Export the public key as an SPKI PEM string.
@@ -416,21 +407,29 @@ module JWT
 
       # @api private
       #
-      # Parse a non-private PEM with pqc_asn1. Only a `PUBLIC KEY` block
-      # is handed to it, and its parse errors become KeyError, so neither
-      # another label nor bad base64 or DER surfaces as a pqc_asn1 error.
-      # pqc_asn1 0.1.2 raises ArgumentError, not a ParseError, for a
-      # malformed OID inside an otherwise well-formed SPKI. The rescue
+      # Parse a non-private PEM as an SPKI with pqc_asn1. The first PEM
+      # block in the input must be a `PUBLIC KEY` block: PEM.decode
+      # reads the first block and raises PEMError when its label is
+      # another one (such as `ENCRYPTED PRIVATE KEY`), even if a
+      # `PUBLIC KEY` block follows. Its body is then parsed as an SPKI
+      # only, so nothing but a public key info comes back. pqc_asn1's
+      # errors become KeyError, so neither another label nor bad base64
+      # or DER surfaces as a pqc_asn1 error. pqc_asn1 0.1.2 raises
+      # ArgumentError for a malformed OID inside an otherwise
+      # well-formed SPKI, and OIDError is not a ParseError. The rescue
       # covers only this pure parse of in-memory bytes, which never
       # reaches the ML-DSA backend.
       def self.parse_public_pem(pem_string, expected: "a PUBLIC KEY or PRIVATE KEY block")
         raise KeyError, "Invalid PEM: expected #{expected}" unless pem_string.b.include?(PUBLIC_PEM_BEGIN)
 
         begin
-          PqcAsn1::DER.parse_pem(pem_string)
-        rescue PqcAsn1::ParseError, ArgumentError => e
+          info = PqcAsn1::DER.parse_spki(PqcAsn1::PEM.decode(pem_string, "PUBLIC KEY"))
+        rescue PqcAsn1::Error, ArgumentError => e
           raise KeyError, "Invalid public key PEM: #{e.message}"
         end
+        return info if info.is_a?(PqcAsn1::DER::KeyInfo) && info.format == :spki
+
+        raise KeyError, "Invalid public key PEM: expected a PUBLIC KEY block"
       end
 
       # @api private
