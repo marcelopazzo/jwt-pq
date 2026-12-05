@@ -547,6 +547,28 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       expect(endpoint[:requests].size).to eq(1)
     end
 
+    it "builds the set again when a JWK class that subclasses another one is loaded later" do
+      base = Class.new(JWT::JWK::KeyBase) do
+        def initialize(key, params = nil, options = {})
+          super(options, key.transform_keys(&:to_sym).merge(params || {}))
+        end
+
+        def verify_key = :spec_key
+        def members = { kty: self[:kty] }
+        def key_digest = "spec"
+      end
+      base.const_set(:KTYS, ["X-JWT-PQ-SPEC-BASE"].freeze)
+      stub_const("JwtPqSpecBaseJWK", base)
+      publish({ "kty" => "X-JWT-PQ-SPEC-CHILD", "kid" => "child-1" }, akp(key))
+      expect(members(jwks.call)).to eq([[JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+
+      child = Class.new(base)
+      child.const_set(:KTYS, ["X-JWT-PQ-SPEC-CHILD"].freeze)
+      stub_const("JwtPqSpecChildJWK", child)
+
+      expect(members(jwks.call)).to eq([[child, "child-1"], [JWT::PQ::JWK::AKP, key.jwk_thumbprint]])
+    end
+
     it "keeps members marked use: enc, as JWKSet.import does" do
       publish(akp(key, use: "enc"))
       expect(JWT::PQ::JWKSet.fetch(url).size).to eq(1)

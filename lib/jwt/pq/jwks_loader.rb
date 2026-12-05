@@ -445,11 +445,20 @@ module JWT
           members.filter_map { |member| build_jwk(member) }.freeze
         end
 
-        # The ruby-jwt JWK classes loaded, in a stable order. Read from
-        # the class tree: JWT::JWK.classes would reset ruby-jwt's lookup
-        # table.
+        # The ruby-jwt JWK classes loaded, in a stable order: every
+        # descendant of KeyBase, since an extension may subclass another
+        # JWK class. Read from the class tree: JWT::JWK.classes would
+        # reset ruby-jwt's lookup table.
         def jwk_extensions
-          ::JWT::JWK::KeyBase.subclasses.sort_by(&:object_id)
+          descendants = []
+          pending = [::JWT::JWK::KeyBase]
+          while (klass = pending.pop)
+            klass.subclasses.each do |subclass|
+              descendants << subclass
+              pending << subclass
+            end
+          end
+          descendants.sort_by(&:object_id)
         end
 
         # The JWKs of `build`, built on first use and again if the JWK
