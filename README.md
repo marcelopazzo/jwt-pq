@@ -35,7 +35,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 gem "jwt-pq"
 
 # For hybrid EdDSA + ML-DSA mode (optional):
-gem "jwt-eddsa"
+gem "ed25519"
 ```
 
 liboqs is automatically compiled from source during gem installation (ML-DSA algorithms only, ~30 seconds).
@@ -127,7 +127,8 @@ falls back to the backend's own key generation (with `Key#seed` nil).
 
 ### Hybrid EdDSA + ML-DSA
 
-Requires `jwt-eddsa` gem.
+Requires the `ed25519` gem. `jwt-eddsa` is not needed (it depends on
+`ed25519`, so an application that already has it is covered).
 
 ```ruby
 require "jwt/pq"
