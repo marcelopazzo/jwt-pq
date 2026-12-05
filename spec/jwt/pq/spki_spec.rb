@@ -147,6 +147,33 @@ RSpec.describe "SPKI public keys" do
     expect { JWT::PQ::Key.from_pem(pem(spki_der(oid, key.public_key))) }.to raise_error(JWT::PQ::KeyError)
   end
 
+  it "writes an empty block for empty DER, as pqc_asn1 did" do
+    expect(JWT::PQ::PEM.encode("", "PUBLIC KEY")).to eq("-----BEGIN PUBLIC KEY-----\n\n-----END PUBLIC KEY-----\n")
+  end
+
+  it "rejects a BEGIN marker without a label or with a non-printable one" do
+    pem = JWT::PQ::Key.generate(:ml_dsa_44).to_pem
+    {
+      "an empty label" => ["-----BEGIN -----\nAAAA\n-----END -----\n#{pem}", /no PEM BEGIN marker/],
+      "no closing dashes" => ["-----BEGIN PUBLIC KEY\n#{pem.lines.drop(1).join}", /no PEM BEGIN marker|PUBLIC KEY/],
+      "a control character" => ["-----BEGIN PUBLIC\tKEY-----\nAAAA\n#{pem}", /malformed PEM label/]
+    }.each do |name, (input, message)|
+      expect { JWT::PQ::Key.from_pem(input) }.to raise_error(JWT::PQ::KeyError, message), name
+    end
+  end
+
+  it "rejects an SPKI with an empty OID or an extra field" do
+    key = JWT::PQ::Key.generate(:ml_dsa_44)
+    bits = tlv(0x03, "\x00".b + key.public_key)
+    alg_id = tlv(0x30, tlv(0x06, JWT::PQ::PKCS8::OIDS["ML-DSA-44"]))
+    {
+      "an empty OID" => [tlv(0x30, tlv(0x30, tlv(0x06, "".b)) + bits), /malformed OID/],
+      "an extra field" => [tlv(0x30, alg_id + bits + tlv(0x05, "")), /Unexpected data in SPKI/]
+    }.each do |name, (der, message)|
+      expect { JWT::PQ::Key.from_pem(pem(der)) }.to raise_error(JWT::PQ::KeyError, message), name
+    end
+  end
+
   it "reports an unknown algorithm by its dotted OID" do
     rsa = OpenSSL::PKey::RSA.new(2048).public_to_pem
 
