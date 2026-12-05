@@ -669,7 +669,7 @@ bundle exec rspec         # run tests
 bundle exec rubocop       # lint
 ```
 
-See [CLAUDE.md](CLAUDE.md) for the other test variants (OpenSSL backend, oldest and newest ruby-jwt).
+See [CLAUDE.md](https://github.com/marcelopazzo/jwt-pq/blob/main/CLAUDE.md) for the other test variants (OpenSSL backend, oldest and newest ruby-jwt).
 
 ## License
 
