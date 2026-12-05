@@ -73,6 +73,9 @@ Break one of these only with the maintainer's explicit decision.
 - **Rails features do not belong here.** They go in a separate gem.
 - A C compiler is always required (`pqc_asn1` is native), and hybrid mode
   needs only the `ed25519` gem; `jwt-eddsa` is a test dependency.
+- Supported: Ruby 3.2 and later, ruby-jwt 3.x. The hybrid `EdDSA+ML-DSA-*`
+  format is experimental and frozen: it does not change, and a standard
+  composite format would be added under its own `alg` names.
 
 ## Working rules
 
@@ -85,14 +88,19 @@ Break one of these only with the maintainer's explicit decision.
 - One concern per PR. A small unrelated fix (a comment, a changelog note, a
   doc example elsewhere) gets its own PR; a release PR contains only the
   release.
-- Do not merge, force-push, tag or publish without the maintainer's explicit
-  word for that action.
+- Do not merge, tag or publish without the maintainer's explicit word for
+  that action. Force-push only a branch you created yourself.
 - To correct an issue, edit its body instead of commenting.
-- Do not mention unrelated or private projects, or other gems jwt-pq was
-  compared against, anywhere in the repository, commits, issues or PRs.
 - Ruby: double-quoted strings, YARD on public API, `@api private` on the rest.
 - Every user-visible change gets a `CHANGELOG.md` entry under `[Unreleased]`
   with its issue number; breaking ones start with `**Breaking:**`.
+- A behaviour change updates the documents that describe it in the same PR:
+  `README.md`, `SECURITY.md` for anything about trust, secrets or failure
+  modes, `MIGRATING.md`, and `SPEC.md` for wire formats and tracked
+  specifications.
+- PR descriptions say what changed and why, how it was tested (which
+  variants, with numbers), and what was left out on purpose. Use
+  `Closes #n` only when the issue is fully done, `Part of #n` otherwise.
 
 ## Before you say something is done
 
@@ -114,10 +122,12 @@ Break one of these only with the maintainer's explicit decision.
 
 ## Things that have bitten
 
-- Passing a JWK object straight to `JWT.decode` fails even for RSA unless the
-  JWK has `alg`; test JWK paths through `jwks:`.
-- Reading `JWT::JWK.classes` resets ruby-jwt's lookup table. Walk
-  `JWT::JWK::KeyBase.subclasses` instead.
+- `JWT.decode(token, jwk, true, algorithms: [...])` with a JWK object as the
+  key fails in ruby-jwt 3.2 and 3.3 even for an RSA JWK, with or without
+  `alg`. Test JWK paths through `jwks:` (the token then needs a `kid`).
+- Reading `JWT::JWK.classes` resets ruby-jwt's lookup table. To see which
+  JWK classes are loaded, walk the descendants of `JWT::JWK::KeyBase`
+  (`subclasses` gives only the direct ones).
 - `Kernel#warn` is silent under `-W0`. A warning that must be seen is written
   to `$stderr` directly.
 - In a workflow `run:` string, ` #` starts a YAML comment. Use a block scalar.
