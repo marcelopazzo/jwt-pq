@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- README: the Development section now runs `bundle exec rake compile` after `bundle install`, since Bundler does not build liboqs in a checkout, and the fork note no longer claims that a lock held by a signing thread stays locked in a forked child. Keys can be used in forked workers; `destroy!` wipes a key only in the process that calls it (#PRNUM)
+- README: the Development section now runs `bundle exec rake compile` after `bundle install`, since Bundler does not build liboqs in a checkout, and the fork note no longer claims that a lock held by a signing thread stays locked in a forked child. Keys can be used in forked workers; `destroy!` wipes a key only in the process that calls it (#117)
 
 ## [0.8.0] - 2026-12-04
 
