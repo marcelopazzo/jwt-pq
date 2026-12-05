@@ -14,5 +14,5 @@ gem "rake"
 gem "rspec", "~> 3.13"
 
 gem "jwt-eddsa", ">= 1.0"
-gem "simplecov", require: false
+gem "simplecov", ">= 1.0", require: false
 gem "simplecov-cobertura", require: false
