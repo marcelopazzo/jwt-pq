@@ -86,7 +86,8 @@ module JWT
       # @param private_key [String, nil] raw private key bytes, or nil for a
       #   verification-only key.
       # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
-      # @raise [KeyError] if a key's byte size does not match the algorithm.
+      # @raise [KeyError] if a key is not a String or its byte size does not
+      #   match the algorithm.
       def initialize(algorithm:, public_key:, private_key: nil)
         @algorithm = resolve_algorithm(algorithm)
         @ml_dsa = Backend.ml_dsa(@algorithm)
@@ -167,6 +168,9 @@ module JWT
       # @param algorithm [Symbol, String] the algorithm the public key belongs to.
       # @param public_key_bytes [String] raw public key bytes.
       # @return [Key] a verification-only key ({#private?} returns false).
+      # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
+      # @raise [KeyError] if `public_key_bytes` is not a String of the size
+      #   the algorithm needs.
       def self.from_public_key(algorithm, public_key_bytes)
         new(algorithm: algorithm, public_key: public_key_bytes)
       end
@@ -392,6 +396,11 @@ module JWT
 
       # @api private
       def self.resolve_algorithm(algorithm)
+        unless algorithm.is_a?(Symbol) || algorithm.is_a?(String)
+          raise UnsupportedAlgorithmError,
+                "Expected the algorithm as a Symbol or String, got #{algorithm.class}"
+        end
+
         ALGORITHM_ALIASES.fetch(algorithm.to_sym) { algorithm.to_s }
       end
 
@@ -549,6 +558,12 @@ module JWT
       # Raise KeyError unless the keys have the sizes of `algorithm`.
       def self.check_sizes!(algorithm, public_key, private_key)
         sizes = MlDsa::ALGORITHMS.fetch(algorithm)
+        raise KeyError, "Expected the public key as a String, got #{public_key.class}" unless public_key.is_a?(String)
+        unless private_key.nil? || private_key.is_a?(String)
+          raise KeyError, "Expected the private key as a String or nil, " \
+                          "got #{private_key.class}"
+        end
+
         if public_key.bytesize != sizes[:public_key]
           raise KeyError,
                 "Invalid public key size for #{algorithm}: " \

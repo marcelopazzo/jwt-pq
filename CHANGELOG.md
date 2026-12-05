@@ -7,13 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Key.from_pem` and `Key.from_pem_pair` raise `KeyError` for a malformed public key PEM, as they already did for private ones, instead of letting a `PqcAsn1` error, a `TypeError` or a `NoMethodError` through. This covers an argument that is not a String (such as `nil`), empty or garbage text, missing or truncated PEM markers, invalid base64, DER that does not parse (including a malformed OID), and a label other than `PUBLIC KEY` or `PRIVATE KEY`, such as `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`, including a public key PEM whose first block has another label and is followed by a `PUBLIC KEY` block. In `from_pem_pair`, a public key of the wrong size for its algorithm is now reported as such instead of as a `KeyMismatchError` (#119)
+
+## [0.8.1] - 2026-12-05
+
 ### Added
 
 - `JWT::PQ::JWKSet.loader(url, **options)` returns a callable for ruby-jwt's `jwks:` option that picks up keys an issuer rotates into a remote JWKS. Inside `cache_ttl` it serves the cached set like `JWKSet.fetch`; when ruby-jwt asks again with `invalidate: true` because a token's `kid` is unknown, it revalidates the document with a conditional GET, at most once per URL every `min_refresh_interval` seconds (default 10), since that `kid` is unauthenticated. A forced refresh that fails keeps the cached set. The set holds every member ruby-jwt can build (RSA, EC, OKP with jwt-eddsa, and ML-DSA), on every ruby-jwt 3.x; private key members are dropped and symmetric (`oct`) members left out. Takes the options of `JWKSet.fetch`, except that `strict: true` applies to `AKP` members only (#85)
 
+### Changed
+
+- README: the Development section now runs `bundle exec rake compile` after `bundle install`, since Bundler does not build liboqs in a checkout, and the fork note no longer claims that a lock held by a signing thread stays locked in a forked child. Keys can be used in forked workers; `destroy!` wipes a key only in the process that calls it (#117)
+
 ### Fixed
 
-- `Key.from_pem` and `Key.from_pem_pair` raise `KeyError` for a malformed public key PEM, as they already did for private ones, instead of letting a `PqcAsn1` error, a `TypeError` or a `NoMethodError` through. This covers an argument that is not a String (such as `nil`), empty or garbage text, missing or truncated PEM markers, invalid base64, DER that does not parse (including a malformed OID), and a label other than `PUBLIC KEY` or `PRIVATE KEY`, such as `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`, including a public key PEM whose first block has another label and is followed by a `PUBLIC KEY` block. In `from_pem_pair`, a public key of the wrong size for its algorithm is now reported as such instead of as a `KeyMismatchError` (#119)
+- **Documentation fix — action required if you copied the migration guide's verifier.** The `verify` example in `MIGRATING.md` ("Teach every verifier to accept both"), as shipped in 0.8.0, rescued `JWT::PQ::Error` to turn an unreachable or malformed JWKS into a `JWT::DecodeError`. That also caught `JWT::PQ::BackendError` (and its subclass `LiboqsError`), raised when the ML-DSA backend cannot run on the host, so a broken host showed up as rejected tokens instead of a visible error. The example now rescues only `JWT::PQ::JWKSFetchError` and `JWT::PQ::KeyError`. The library code itself was not affected. If your code uses the old form, narrow the `rescue` to those two classes (#115)
+- Arguments of the wrong type raise jwt-pq errors instead of `NoMethodError`: an algorithm that is not a Symbol or String (`Key.generate(nil)`, `Key.new`, `Key.from_public_key`, `Key.from_seed`, `HybridKey.generate`, `JWT::PQ.seed_keygen_available?`) raises `UnsupportedAlgorithmError`, and key bytes that are not a String raise `KeyError`. `HybridKey.new` raises `KeyError` when `ml_dsa:` is not a `JWT::PQ::Key`, instead of accepting it and failing at the first sign or verify (#118)
 
 ## [0.8.0] - 2026-12-04
 
@@ -258,7 +269,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.1...v0.6.2

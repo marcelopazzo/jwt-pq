@@ -75,10 +75,10 @@ module JWT
           # No usable ML-DSA backend is a problem with the host, not a bad
           # signature: report it instead of failing verification.
           raise
-        # :nocov: — defensive rescue; Key#verify returns bool, does not raise PQ::Error in practice
+        # simplecov:disable — defensive rescue; Key#verify returns bool, does not raise PQ::Error in practice
         rescue JWT::PQ::Error
           false
-          # :nocov:
+          # simplecov:enable
         end
 
         # The hybrid `alg` a token carries must name the ML-DSA parameter

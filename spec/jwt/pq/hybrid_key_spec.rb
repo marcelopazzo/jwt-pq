@@ -20,6 +20,10 @@ RSpec.describe JWT::PQ::HybridKey do
       end
     end
 
+    it "raises UnsupportedAlgorithmError for a nil algorithm" do
+      expect { described_class.generate(nil) }.to raise_error(JWT::PQ::UnsupportedAlgorithmError, /NilClass/)
+    end
+
     it "raises MissingDependencyError when ed25519 is not available" do
       allow(described_class).to receive(:require).with("ed25519").and_raise(LoadError)
       expect { described_class.generate }.to raise_error(JWT::PQ::MissingDependencyError, /jwt-eddsa/)
@@ -53,6 +57,13 @@ RSpec.describe JWT::PQ::HybridKey do
     it "raises for invalid Ed25519 key type" do
       expect { described_class.new(ed25519: "not a key", ml_dsa: ml_key) }
         .to raise_error(JWT::PQ::KeyError, /Ed25519/)
+    end
+
+    ["not a key", nil, Ed25519::SigningKey.generate].each do |bad|
+      it "raises KeyError at construction for a #{bad.class} ML-DSA key" do
+        expect { described_class.new(ed25519: ed_key, ml_dsa: bad) }
+          .to raise_error(JWT::PQ::KeyError, /JWT::PQ::Key, got #{bad.class}/)
+      end
     end
   end
 
