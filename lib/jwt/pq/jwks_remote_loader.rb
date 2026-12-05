@@ -107,8 +107,8 @@ module JWT
         # @raise [JWKSFetchError, KeyError] as {JWKSet.fetch} does.
         def call(options = {})
           keys = Loader.default.jwk_keys(@url, invalidate: options[:invalidate] == true, **@options)
-          # Set.new(keys) would build every JWK again (and ruby-jwt 3.0
-          # would share the Array), so fill an empty set instead.
+          # Set.new(keys) would build every JWK again, so fill an empty
+          # set instead.
           ::JWT::JWK::Set.new(nil).tap { |set| set.keys.concat(keys) }
         end
 

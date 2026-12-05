@@ -59,7 +59,7 @@ Gem::Specification.new do |spec|
   spec.require_paths = ["lib"]
 
   spec.add_dependency "ffi", "~> 1.15"
-  spec.add_dependency "jwt", "~> 3.0"
+  spec.add_dependency "jwt", "~> 3.2"
   # Runs the extension's Rakefile at install.
   spec.add_dependency "rake", "~> 13.0"
 end

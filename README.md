@@ -25,6 +25,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 ## Requirements
 
 - Ruby >= 3.2
+- ruby-jwt >= 3.2 (the `jwt` gem, 3.x). Earlier 3.x releases are affected by [GHSA-c32j-vqhx-rx3x](https://github.com/advisories/GHSA-c32j-vqhx-rx3x), which has no patch release before 3.2.0
 - A C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
 
 ## Installation
@@ -206,7 +207,7 @@ JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: jwks)
 `export` omits `priv` unless you pass `include_private: true`. The key
 members (`kty`, `alg`, `pub`, `priv`) cannot be overridden; `alg` may be
 restated, and descriptive members such as `use` and a `kid` of your own
-are kept. Works with ruby-jwt 3.0 and later.
+are kept. Works with ruby-jwt 3.2 and later.
 
 `JWT::PQ::JWK` is the lower-level codec, with the same RFC 9964 encoding:
 

@@ -26,12 +26,12 @@ Run the suite on every variant a change can affect:
 |---|---|
 | OpenSSL backend | `JWT_PQ_BACKEND=openssl bundle exec rspec` |
 | OpenSSL backend on Ruby 3.2 to 3.4 | add `BUNDLE_GEMFILE=gemfiles/openssl.gemfile` (those Rubies ship an `openssl` gem too old to import ML-DSA keys) |
-| Oldest ruby-jwt | `BUNDLE_GEMFILE=gemfiles/jwt_3_0.gemfile bundle exec rspec` |
+| Oldest ruby-jwt | `BUNDLE_GEMFILE=gemfiles/jwt_3_2.gemfile bundle exec rspec` |
 | Newest ruby-jwt | `BUNDLE_GEMFILE=gemfiles/jwt_latest.gemfile bundle exec rspec` |
 
 Specs tagged `:liboqs` or `:openssl` run only on that backend. Anything that
 touches JWK sets needs both ruby-jwt variants: `JWT::JWK::Set.new(hash)`
-raises on an unsupported member in 3.0 and drops it in 3.3.
+raises on an unsupported member in 3.2 and drops it in 3.3.
 
 ## Code map
 
@@ -79,9 +79,10 @@ Break one of these only with the maintainer's explicit decision.
   `pem.rb`): do not add a native dependency for it. A C compiler is needed
   for the liboqs build, not on the OpenSSL backend. Hybrid mode needs only
   the `ed25519` gem; `jwt-eddsa` is a test dependency.
-- Supported: Ruby 3.2 and later, ruby-jwt 3.x. The hybrid `EdDSA+ML-DSA-*`
-  format is experimental and frozen: it does not change, and a standard
-  composite format would be added under its own `alg` names.
+- Supported: Ruby 3.2 and later, ruby-jwt 3.2 and later in 3.x (3.0 and
+  3.1 have an unpatched HMAC advisory, GHSA-c32j-vqhx-rx3x). The hybrid
+  `EdDSA+ML-DSA-*` format is experimental and frozen: it does not change,
+  and a standard composite format would be added under its own `alg` names.
 
 ## Working rules
 
@@ -141,7 +142,7 @@ Break one of these only with the maintainer's explicit decision.
   `git config --global --add safe.directory "$GITHUB_WORKSPACE"` before
   anything that calls `git ls-files` (the gemspec does).
 - `gemfiles/*.lock` and `Gemfile.lock` are not tracked.
-- `gemfiles/jwt_3_0.gemfile` keeps `jwt-eddsa` 1.x on purpose.
+- `gemfiles/jwt_3_2.gemfile` keeps `jwt-eddsa` 1.x on purpose.
 - liboqs older than 0.16.0 does not cap ML-DSA's signing loop, so the probe
   signature on imported expanded keys is skipped there.
 - The README has benchmark tables from two different machines. Compare
