@@ -154,11 +154,16 @@ def verify(token)
   else
     raise JWT::DecodeError, "unknown kid"
   end
-rescue JWT::PQ::Error => e
+rescue JWT::PQ::JWKSFetchError, JWT::PQ::KeyError => e
   # JWKS unreachable or malformed: fail as a verification error, not a 500.
   raise JWT::DecodeError, "could not load verification keys: #{e.message}"
 end
 ```
+
+Rescue only those two. `JWT::PQ::Error` would also catch
+`JWT::PQ::BackendError` (and `LiboqsError`), raised when the ML-DSA
+backend cannot run on the host, and turn it into rejected tokens instead
+of a visible error.
 
 > [!WARNING]
 > Never pass the token's own `alg` to `algorithms:`. The header is
