@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+# The gem's extension (spec.extensions). RubyGems runs rake here at install
+# instead of extconf.rb and make, so a host that builds nothing (the OpenSSL
+# backend, or a system liboqs) needs no build tools at all. The work is in
+# build.rb.
+
+task default: :liboqs
+
+desc "Build the bundled liboqs, or skip it (see build.rb)"
+task :liboqs do
+  ruby File.expand_path("build.rb", __dir__)
+end

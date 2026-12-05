@@ -180,8 +180,8 @@ RSpec.describe JWT::PQ::LibOQS do
     end
 
     it "has been checked against the liboqs version the gem builds" do
-      extconf = File.read(File.expand_path("../../../ext/jwt/pq/extconf.rb", __dir__))
-      pinned = extconf[/^LIBOQS_VERSION = "([^"]+)"/, 1]
+      build = File.read(File.expand_path("../../../ext/jwt/pq/build.rb", __dir__))
+      pinned = build[/^LIBOQS_VERSION = "([^"]+)"/, 1]
 
       expect(described_class::SEED_KEYPAIR_LIBOQS_VERSIONS).to include(pinned),
                                                                "bumping liboqs: run the keyGen KATs and add #{pinned} " \

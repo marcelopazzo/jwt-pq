@@ -38,7 +38,7 @@ Out of scope (report upstream):
 
 ## Upstream liboqs advisories
 
-jwt-pq bundles a pinned version of liboqs (see `LIBOQS_VERSION` in `ext/jwt/pq/extconf.rb`, currently **0.16.0**, integrity-checked against a SHA-256 of the source tarball).
+jwt-pq bundles a pinned version of liboqs (see `LIBOQS_VERSION` in `ext/jwt/pq/build.rb`, currently **0.16.0**, integrity-checked against a SHA-256 of the source tarball).
 
 When [liboqs](https://github.com/open-quantum-safe/liboqs/security/advisories) publishes a security advisory affecting an algorithm we ship:
 
@@ -46,7 +46,7 @@ When [liboqs](https://github.com/open-quantum-safe/liboqs/security/advisories) p
 2. The release will be cut within **7 days** of the liboqs advisory for high-severity issues, **30 days** for medium/low.
 3. The changelog entry and GitHub Release notes will link to the upstream advisory.
 
-Users running with `--use-system-libraries` are responsible for upgrading the system liboqs themselves.
+Users running with a system liboqs (`JWT_PQ_USE_SYSTEM_LIBRARIES`) are responsible for upgrading the system liboqs themselves.
 
 ## Cryptographic notes
 

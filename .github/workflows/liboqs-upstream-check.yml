@@ -18,9 +18,9 @@ jobs:
       - name: Read pinned LIBOQS_VERSION
         id: pinned
         run: |
-          version=$(grep -E '^LIBOQS_VERSION = "' ext/jwt/pq/extconf.rb | sed -E 's/.*"(.+)".*/\1/')
+          version=$(grep -E '^LIBOQS_VERSION = "' ext/jwt/pq/build.rb | sed -E 's/.*"(.+)".*/\1/')
           if [ -z "$version" ]; then
-            echo "::error::Could not parse LIBOQS_VERSION from ext/jwt/pq/extconf.rb"
+            echo "::error::Could not parse LIBOQS_VERSION from ext/jwt/pq/build.rb"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -61,7 +61,7 @@ jobs:
           - Upstream release: https://github.com/open-quantum-safe/liboqs/releases/tag/$UPSTREAM
           - Security advisories: https://github.com/open-quantum-safe/liboqs/security/advisories
 
-          Per SECURITY.md, bump \`LIBOQS_VERSION\` and \`LIBOQS_SHA256\` in \`ext/jwt/pq/extconf.rb\`, update CHANGELOG, and cut a release. The SLA is 7 days for high-severity advisories, 30 days otherwise.
+          Per SECURITY.md, bump \`LIBOQS_VERSION\` and \`LIBOQS_SHA256\` in \`ext/jwt/pq/build.rb\`, update CHANGELOG, and cut a release. The SLA is 7 days for high-severity advisories, 30 days otherwise.
           EOF
           )
 

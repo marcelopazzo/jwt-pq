@@ -37,3 +37,21 @@ jobs:
 
       - name: Run tests
         run: bundle exec rspec
+
+      # Bundler's gemspec source above never runs the extension, so install
+      # the built gem the way users do.
+      - name: Install the built gem with JWT_PQ_USE_SYSTEM_LIBRARIES=1
+        run: |
+          gem build jwt-pq.gemspec
+          gem install jwt-pq-*.gem -- JWT_PQ_USE_SYSTEM_LIBRARIES=1
+          grep -rq "using system liboqs" "$(gem env gemdir)/extensions"
+          test ! -e "$(dirname "$(gem contents jwt-pq | grep -m1 '/lib/jwt/pq.rb$')")/pq/vendor"
+          cd /tmp && ruby "$GITHUB_WORKSPACE/bin/smoke.rb"
+
+      - name: A --flag after -- fails the install
+        run: |
+          gem uninstall -aIx jwt-pq
+          if gem install jwt-pq-*.gem -- --use-system-libraries > install.log 2>&1; then
+            cat install.log; echo "expected the install to fail"; exit 1
+          fi
+          grep -rq "invalid option" install.log "$(gem env gemdir)/extensions" || { cat install.log; exit 1; }
