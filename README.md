@@ -650,7 +650,7 @@ See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, 
 
 The mutex cost is negligible against ML-DSA signing latency (~130–200 µs): single-threaded ML-DSA-65 throughput stays within run-to-run noise of the pre-mutex baseline (~7300 sigs/s on an i9-9880H). Under MRI the GVL already serializes signing within a single process; the mutex exists to guarantee atomicity against `destroy!`, not to extract parallelism.
 
-**Fork caveat.** A Mutex held by a live thread at `fork(2)` time is inherited locked-with-no-owner in the child. If you fork workers (Puma, Unicorn, Resque, etc.), do so before any thread begins signing on a shared `Key`, or let each worker construct its own keys post-fork. Do not call `destroy!` on a parent-side key and then fork.
+**Forking.** Keys can be used in forked workers (Puma, Unicorn, Resque, etc.). Only the forking thread survives `fork(2)`, so a thread that was signing in the parent does not exist in the child, and on MRI its lock on the key does not carry over. Call `JWT::PQ.reset_handles!` from your post-fork hook (`on_worker_boot` in Puma, `after_fork` in Unicorn) so each worker allocates its own liboqs handles. `destroy!` wipes a key only in the process that calls it: workers forked earlier keep their own copy, so destroy the key in each process that holds it, or load keys in each worker after the fork.
 
 ## Algorithm registration
 
@@ -663,11 +663,13 @@ See [SECURITY.md](SECURITY.md) for the supported-versions policy, vulnerability 
 ## Development
 
 ```bash
-bundle install          # compiles liboqs automatically
-bundle exec rspec       # run tests
-bundle exec rubocop     # lint
-rake compile            # recompile liboqs manually
+bundle install            # install dependencies (does not build liboqs in a checkout)
+bundle exec rake compile  # build the vendored liboqs (needs cmake and a C compiler)
+bundle exec rspec         # run tests
+bundle exec rubocop       # lint
 ```
+
+See [CLAUDE.md](https://github.com/marcelopazzo/jwt-pq/blob/main/CLAUDE.md) for the other test variants (OpenSSL backend, oldest and newest ruby-jwt).
 
 ## License
 
