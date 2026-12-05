@@ -17,5 +17,5 @@ gem "rspec", "~> 3.13"
 # jwt-eddsa 2.x, so this job is the one that still covers 1.x. jwt-pq does
 # not depend on jwt-eddsa, so applications can be on either.
 gem "jwt-eddsa", "~> 1.0"
-gem "simplecov", require: false
+gem "simplecov", ">= 1.0", require: false
 gem "simplecov-cobertura", require: false
