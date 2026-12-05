@@ -7,16 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-05
+
 ### Changed
 
-- Hybrid mode docs and messages name the gem it actually needs: the README, the post-install message and the `MissingDependencyError` raised by `HybridKey` now say to add `ed25519`, instead of `jwt-eddsa`. jwt-pq has never depended on `jwt-eddsa`; it still works, since it depends on `ed25519` (#125)
-- `Key.from_pem` and `Key.from_pem_pair` reject an ML-DSA public key PEM whose AlgorithmIdentifier carries parameters, which RFC 9881 forbids and which were ignored before, as private key PEMs already did. The OID must also be in its canonical DER encoding: an ML-DSA OID with a non-minimally encoded arc was accepted before (#86)
 - **Breaking:** the gem's extension is a Rakefile (`ext/jwt/pq/Rakefile`) instead of `extconf.rb`, so RubyGems runs no `make`, and an install that builds nothing (`JWT_PQ_BACKEND=openssl`, or a system liboqs) needs no build tools at all. Install options are now environment variables, or `NAME=value` arguments after `--`: use `gem install jwt-pq -- JWT_PQ_USE_SYSTEM_LIBRARIES=1` or `bundle config build.jwt-pq JWT_PQ_USE_SYSTEM_LIBRARIES=1`. `--enable-system-libraries` is gone. `--use-system-libraries`, which the README and the install messages suggested, never took effect (liboqs was built anyway) and now fails. Any `--flag` after `--` makes the install fail with rake's `invalid option`, including flags meant for another gem in the same `gem install` command. `rake` is now a runtime dependency, to run the extension (#86)
+- `Key.from_pem` and `Key.from_pem_pair` reject an ML-DSA public key PEM whose AlgorithmIdentifier carries parameters, which RFC 9881 forbids and which were ignored before, as private key PEMs already did. The OID must also be in its canonical DER encoding: an ML-DSA OID with a non-minimally encoded arc was accepted before (#86)
+- Hybrid mode docs and messages name the gem it actually needs: the README, the post-install message and the `MissingDependencyError` raised by `HybridKey` now say to add `ed25519`, instead of `jwt-eddsa`. jwt-pq has never depended on `jwt-eddsa`; it still works, since it depends on `ed25519` (#125)
 - CI installs the built gem on the OpenSSL backend in the `ruby:4.0-slim-trixie` image, which has no compiler, `make` or cmake, and runs the smoke test (#86)
 
 ### Removed
 
 - **Breaking:** the `pqc_asn1` dependency. jwt-pq reads and writes SPKI public-key PEMs itself, as it already did for private keys, so on the OpenSSL backend no runtime dependency of jwt-pq needs a C compiler where `ffi` installs from a precompiled platform gem (it ships them for common Linux, macOS and Windows platforms). `Key#to_pem` and `Key#private_to_pem` write the same bytes as before. `Key::ALGORITHM_OIDS` and `Key::OID_TO_ALGORITHM` now hold the OIDs as dotted Strings (such as `"2.16.840.1.101.3.4.3.17"`) instead of `PqcAsn1::OID` objects, and code that relied on jwt-pq to load `pqc_asn1` must require it itself (#86)
+
+### Dependencies
+
+- **Breaking:** requires ruby-jwt 3.2 or later (`jwt ~> 3.2`). ruby-jwt 3.0 and 3.1 are affected by GHSA-c32j-vqhx-rx3x (CVE-2026-45363) and have no patch release; jwt-pq itself does not use HMAC (#129)
+- Removed `pqc_asn1`, a native extension; added `rake ~> 13.0`, which runs the gem's extension at install (#86)
 
 ## [0.9.0] - 2026-12-05
 
@@ -286,7 +293,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...v0.8.0
