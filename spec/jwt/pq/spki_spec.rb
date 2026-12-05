@@ -127,7 +127,7 @@ RSpec.describe "SPKI public keys" do
     written = JWT::PQ::PEM.encode(der, "PRIVATE KEY")
     candidates = ObjectSpace.each_object(String).reject { |str| str.equal?(written) || str.bytesize < 64 }
     lines = written.lines(chomp: true)[1..-3]
-    holders = candidates.count { |str| lines.any? { |line| str.include?(line) } }
+    holders = candidates.count { |str| lines.any? { |line| str.b.include?(line) } }
 
     expect(holders).to eq(0)
   ensure
