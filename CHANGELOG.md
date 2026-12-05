@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `JWT::PQ::JWKSet.loader(url, **options)` returns a callable for ruby-jwt's `jwks:` option that picks up keys an issuer rotates into a remote JWKS. Inside `cache_ttl` it serves the cached set like `JWKSet.fetch`; when ruby-jwt asks again with `invalidate: true` because a token's `kid` is unknown, it revalidates the document with a conditional GET, at most once per URL every `min_refresh_interval` seconds (default 10), since that `kid` is unauthenticated. A forced refresh that fails keeps the cached set. The set holds every member ruby-jwt can build (RSA, EC, OKP with jwt-eddsa, and ML-DSA), on every ruby-jwt 3.x; private key members are dropped and symmetric (`oct`) members left out. Takes the options of `JWKSet.fetch`, except that `strict: true` applies to `AKP` members only (#85)
 
+### Fixed
+
+- Arguments of the wrong type raise jwt-pq errors instead of `NoMethodError`: an algorithm that is not a Symbol or String (`Key.generate(nil)`, `Key.new`, `Key.from_public_key`, `Key.from_seed`, `HybridKey.generate`, `JWT::PQ.seed_keygen_available?`) raises `UnsupportedAlgorithmError`, and key bytes that are not a String raise `KeyError`. `HybridKey.new` raises `KeyError` when `ml_dsa:` is not a `JWT::PQ::Key`, instead of accepting it and failing at the first sign or verify (#PR)
+
 ## [0.8.0] - 2026-12-04
 
 ### Added

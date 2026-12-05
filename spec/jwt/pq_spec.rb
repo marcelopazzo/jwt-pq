@@ -21,6 +21,11 @@ RSpec.describe JWT::PQ do
     it "rejects an unknown parameter set" do
       expect { described_class.seed_keygen_available?("ML-DSA-99") }.to raise_error(JWT::PQ::Error)
     end
+
+    it "rejects a parameter set that is not a Symbol or String" do
+      expect { described_class.seed_keygen_available?(65) }
+        .to raise_error(JWT::PQ::UnsupportedAlgorithmError, /Integer/)
+    end
   end
 
   describe ".hybrid_available?" do
