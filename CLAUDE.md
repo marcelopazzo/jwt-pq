@@ -39,7 +39,8 @@ raises on an unsupported member in 3.0 and drops it in 3.3.
   liboqs through FFI; `openssl_ml_dsa.rb` is OpenSSL 3.5+.
 - `key.rb`, `pkcs8.rb` (RFC 9881 PEMs), `jwk.rb` (RFC 9964 codec),
   `jwk_akp.rb` (ruby-jwt's JWK API), `jwk_set.rb`, `jwks_loader.rb` (remote
-  JWKS with cache, ETag, stale fallback), `hybrid_key.rb`, `algorithms/`.
+  JWKS with cache, ETag, stale fallback), `jwks_remote_loader.rb` (the
+  `jwks:` callable, `JWKSet.loader`), `hybrid_key.rb`, `algorithms/`.
 - `ext/jwt/pq/extconf.rb` downloads and builds the pinned liboqs, or skips it.
 - `.github/workflows`: `ci.yml`, `interop.yml` (Python and Node `jose`),
   `system-libraries.yml`, `liboqs-upstream-check.yml`, `release.yml`, `docs.yml`.
