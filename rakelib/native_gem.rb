@@ -1,0 +1,154 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "open3"
+require "rubygems/package"
+require "tmpdir"
+
+# Builds and publishes the precompiled platform gems: jwt-pq with the
+# liboqs shared library already inside, so that installing one builds
+# nothing and needs no cmake or compiler.
+#
+# jwt-pq has no Ruby C extension (it calls liboqs through FFI), so one
+# library per platform serves every Ruby version. The library is the one
+# `rake compile` builds, from the same pinned and checksummed source as
+# an install from the source gem.
+#
+# Used by the gem:native and release:native_gems rake tasks. Not shipped
+# in the gem.
+module NativeGem
+  class Error < StandardError; end
+
+  # The platforms a precompiled gem is published for, as RubyGems names
+  # them. Every other platform installs the source gem and builds liboqs.
+  PLATFORMS = %w[
+    x86_64-linux-gnu
+    aarch64-linux-gnu
+    x86_64-linux-musl
+    aarch64-linux-musl
+    arm64-darwin
+  ].freeze
+
+  ROOT = File.expand_path("..", __dir__)
+  GEMSPEC = File.join(ROOT, "jwt-pq.gemspec")
+
+  # Where JWT::PQ::LibOQS looks for the bundled library.
+  VENDORED_LIB_DIR = "lib/jwt/pq/vendor/lib"
+
+  REPUSH_MESSAGE = "Repushing of gem versions is not allowed"
+
+  module_function
+
+  # The file name JWT::PQ::LibOQS expects on that platform.
+  def library_name(platform)
+    Gem::Platform.new(platform).os == "darwin" ? "liboqs.dylib" : "liboqs.so"
+  end
+
+  # The path of the bundled library inside the gem for that platform.
+  def library_path(platform)
+    File.join(VENDORED_LIB_DIR, library_name(platform))
+  end
+
+  def check_platform!(platform)
+    return if PLATFORMS.include?(platform)
+
+    raise Error, "unknown platform #{platform.inspect}; expected one of: #{PLATFORMS.join(", ")}"
+  end
+
+  # A library built here only belongs in the gem for a platform this host
+  # is: packaging it under another name would publish a gem that cannot
+  # load its library. The CPU must be the same: RubyGems lets a
+  # "universal" CPU match any other, and a universal Ruby says nothing
+  # about the architecture the library was built for.
+  def check_host!(platform, local = Gem::Platform.local)
+    check_platform!(platform)
+    target = Gem::Platform.new(platform)
+    return if target.cpu == local.cpu && target === local # rubocop:disable Style/CaseEquality
+
+    raise Error, "this host is #{local}; it cannot build the #{platform} gem"
+  end
+
+  # The gemspec of the platform gem: the source gem's, without the
+  # extension (nothing is built at install), without what only the
+  # extension needs, and with the library.
+  def spec_for(platform)
+    check_platform!(platform)
+    spec = Gem::Specification.load(GEMSPEC).dup
+    spec.platform = Gem::Platform.new(platform)
+    spec.extensions = []
+    spec.files = spec.files.reject { |file| file.start_with?("ext/") } + [library_path(platform)]
+    spec.dependencies.reject! { |dependency| dependency.name == "rake" }
+    spec.requirements = []
+    spec.post_install_message = nil
+    spec
+  end
+
+  # The library `rake compile` built in this checkout. cmake installs it
+  # as a versioned file behind symlinks; the gem gets the file itself.
+  def vendored_library(platform)
+    path = File.join(ROOT, library_path(platform))
+    raise Error, "#{path} not found; run `rake compile` first" unless File.exist?(path)
+
+    File.realpath(path)
+  end
+
+  # Builds the platform gem into output_dir and returns its path.
+  def build(platform, library: vendored_library(platform), output_dir: File.join(ROOT, "pkg"))
+    spec = spec_for(platform)
+    raise Error, "#{library} is not a file" unless File.file?(library)
+
+    Dir.mktmpdir("jwt-pq-native") do |stage|
+      stage_files(spec, platform, library, stage)
+      gem_file = Dir.chdir(stage) { Gem::Package.build(spec) }
+      FileUtils.mkdir_p(output_dir)
+      FileUtils.mv(File.join(stage, gem_file), output_dir)
+      File.join(output_dir, gem_file)
+    end
+  end
+
+  def stage_files(spec, platform, library, stage)
+    sources = spec.files.to_h { |file| [file, File.join(ROOT, file)] }
+    sources[library_path(platform)] = library
+    sources.each do |file, source|
+      target = File.join(stage, file)
+      FileUtils.mkdir_p(File.dirname(target))
+      FileUtils.cp(source, target, preserve: true)
+    end
+  end
+  private_class_method :stage_files
+
+  # The file of each platform gem of that version in dir.
+  def release_files(version, dir)
+    PLATFORMS.to_h { |platform| [platform, File.join(dir, "jwt-pq-#{version}-#{platform}.gem")] }
+  end
+
+  # Checks that a file is the platform gem it is named after: a release
+  # must not publish a gem of another version, or one without its library.
+  def verify!(file, version, platform)
+    raise Error, "#{file} not found: a release publishes every platform gem (#{PLATFORMS.join(", ")})" unless File.file?(file)
+
+    spec = Gem::Package.new(file).spec
+    actual = [spec.name, spec.version.to_s, spec.platform.to_s]
+    raise Error, "#{file} is #{actual.join(" ")}, not jwt-pq #{version} #{platform}" unless actual == ["jwt-pq", version, platform]
+    raise Error, "#{file} has an extension to build" unless spec.extensions.empty?
+    raise Error, "#{file} has no #{library_path(platform)}" unless spec.files.include?(library_path(platform))
+  end
+
+  # Pushes every platform gem of that version to RubyGems. All of them are
+  # checked before the first push. A gem that is already there is skipped,
+  # so that a release that failed halfway can be run again.
+  def push_all(version, dir: File.join(ROOT, "pkg"))
+    files = release_files(version, dir)
+    files.each { |platform, file| verify!(file, version, platform) }
+    files.each_value { |file| push(file) }
+  end
+
+  def push(file)
+    output, status = Open3.capture2e("gem", "push", file)
+    puts output
+    return if status.success?
+    return puts("#{File.basename(file)} is already on RubyGems; skipped.") if output.include?(REPUSH_MESSAGE)
+
+    raise Error, "gem push #{file} failed"
+  end
+end
