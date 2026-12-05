@@ -5,17 +5,18 @@ require "json"
 
 # Bounded-reproducible fuzz for the untrusted-input parsers.
 #
-# Anything reaching JWK/JWKS import from the wire (HTTP, disk, user
-# payload) is attacker-influenced. The contract is that malformed
-# input only ever surfaces as JWT::PQ::KeyError — never NoMethodError,
-# TypeError, ArgumentError, JSON::ParserError, or an FFI crash.
+# Anything reaching JWK/JWKS or PEM import from the wire (HTTP, disk,
+# configuration, user payload) is attacker-influenced. The contract is
+# that malformed input only ever surfaces as JWT::PQ::KeyError — never
+# NoMethodError, TypeError, ArgumentError, JSON::ParserError, a PqcAsn1
+# error, or an FFI crash.
 #
 # Deterministic seed so failures are reproducible; batch reporting so
 # all broken mutators surface in a single run.
 FUZZ_SEED = 42
 FUZZ_ITERATIONS = 5
 
-RSpec.describe "Fuzz: parsing untrusted JWK / JWKS input" do
+RSpec.describe "Fuzz: parsing untrusted JWK / JWKS / PEM input" do
   let(:rng) { Random.new(FUZZ_SEED) }
   let(:valid_jwk) do
     key = JWT::PQ::Key.generate(:ml_dsa_65)
@@ -165,6 +166,81 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS input" do
       ]
 
       failures = run_fuzz(mutators) { |input| JWT::PQ::JWKSet.import(input) }
+      expect(failures).to be_empty, "Unexpected exceptions:\n#{failures.join("\n")}"
+    end
+  end
+
+  describe "JWT::PQ::Key.from_pem and .from_pem_pair" do
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
+    let(:labels) { ["PUBLIC KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "RSA PRIVATE KEY", "CERTIFICATE", ""] }
+    let(:base64_chars) { [*"A".."Z", *"a".."z", *"0".."9", "+", "/", "=", "!", "-", " ", "\n"] }
+
+    def pem_parts(pem)
+      lines = pem.lines
+      [lines.first, lines[1..-2].join, lines.last]
+    end
+
+    # Replace a few characters of the base64 body.
+    def flip_body(pem, prng)
+      head, body, tail = pem_parts(pem)
+      body = body.dup
+      prng.rand(1..4).times { body[prng.rand(body.size)] = base64_chars.sample(random: prng) }
+      head + body + tail
+    end
+
+    # Rewrite the BEGIN and END labels, independently.
+    def swap_labels(pem, prng)
+      head, body, tail = pem_parts(pem)
+      head.sub(/BEGIN .*-----/, "BEGIN #{labels.sample(random: prng)}-----") + body +
+        tail.sub(/END .*-----/, "END #{labels.sample(random: prng)}-----")
+    end
+
+    # Reencode the DER with a few bytes changed.
+    def flip_der(pem, prng, label)
+      der = pem_parts(pem)[1].unpack1("m").b
+      prng.rand(1..4).times { der.setbyte(prng.rand(der.bytesize), prng.rand(256)) }
+      PqcAsn1::PEM.encode(der, label)
+    end
+
+    def pem_mutators(pem, label)
+      r = rng
+      [
+        -> { pem[0, r.rand(pem.size)] },
+        -> { flip_body(pem, r) },
+        -> { swap_labels(pem, r) },
+        -> { flip_der(pem, r, label) },
+        -> { pem.sub(label, labels.sample(random: r)) },
+        -> { pem.delete("-") },
+        -> { pem * 2 },
+        -> { pem.encode("UTF-16LE") }
+      ] + noise_mutators(label, r)
+    end
+
+    def noise_mutators(label, prng)
+      [
+        -> { "-----BEGIN #{label}-----\n#{random_bytes(prng, 64)}\n-----END #{label}-----\n" },
+        -> { random_bytes(prng, prng.rand(200)) },
+        -> {},
+        -> { 42 },
+        -> { :pem }
+      ]
+    end
+
+    it "only surfaces JWT::PQ::KeyError for malformed public PEMs" do
+      private_pem = key.private_to_pem
+      mutators = pem_mutators(key.to_pem, "PUBLIC KEY")
+
+      failures = run_fuzz(mutators) { |input| JWT::PQ::Key.from_pem(input) }
+      failures += run_fuzz(mutators) { |input| JWT::PQ::Key.from_pem_pair(public_pem: input, private_pem: private_pem) }
+      expect(failures).to be_empty, "Unexpected exceptions:\n#{failures.join("\n")}"
+    end
+
+    it "only surfaces JWT::PQ::KeyError for malformed private PEMs" do
+      public_pem = key.to_pem
+      mutators = pem_mutators(key.private_to_pem, "PRIVATE KEY")
+
+      failures = run_fuzz(mutators) { |input| JWT::PQ::Key.from_pem(input) }
+      failures += run_fuzz(mutators) { |input| JWT::PQ::Key.from_pem_pair(public_pem: public_pem, private_pem: input) }
       expect(failures).to be_empty, "Unexpected exceptions:\n#{failures.join("\n")}"
     end
   end

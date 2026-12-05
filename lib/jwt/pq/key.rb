@@ -42,6 +42,9 @@ module JWT
       # ASN.1 OID → algorithm name.
       OID_TO_ALGORITHM = ALGORITHM_OIDS.invert.freeze
 
+      PUBLIC_PEM_BEGIN = "-----BEGIN PUBLIC KEY-----"
+      private_constant :PUBLIC_PEM_BEGIN
+
       # @return [String] canonical algorithm name (`"ML-DSA-44"`, `"ML-DSA-65"`, or `"ML-DSA-87"`).
       attr_reader :algorithm
 
@@ -294,12 +297,17 @@ module JWT
       #
       # @param pem_string [String] a PEM-encoded key document.
       # @return [Key] a public-only or full keypair, depending on the PEM format.
-      # @raise [KeyError] for unknown OIDs, malformed or inconsistent
-      #   private keys, or a private PEM without a seed or a public key.
+      # @raise [KeyError] if `pem_string` is not a String or not a
+      #   well-formed `PUBLIC KEY` or `PRIVATE KEY` PEM (bad markers or
+      #   base64, DER that does not parse, another label such as
+      #   `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`), for unknown OIDs, a
+      #   key of the wrong size, malformed or inconsistent private keys,
+      #   or a private PEM without a seed or a public key.
       def self.from_pem(pem_string)
+        check_pem_string!(pem_string)
         return from_private_pem(pem_string) if private_pem?(pem_string)
 
-        info = PqcAsn1::DER.parse_pem(pem_string)
+        info = parse_public_pem(pem_string)
         alg_name = resolve_oid!(info.oid)
 
         case info.format
@@ -320,8 +328,9 @@ module JWT
       # @param public_pem [String] SPKI-encoded public key PEM.
       # @param private_pem [String] PKCS#8-encoded private key PEM.
       # @return [Key] a full keypair.
-      # @raise [KeyError] if the OIDs are unknown, the PEMs specify
-      #   different algorithms, or the public key does not match.
+      # @raise [KeyError] if either argument is not a String or not a
+      #   well-formed PEM of its kind, the OIDs are unknown, the PEMs
+      #   specify different algorithms, or the public key does not match.
       def self.from_pem_pair(public_pem:, private_pem:)
         pub_alg, public_key = read_public_pem(public_pem)
         contents = read_private_pem(private_pem)
@@ -336,13 +345,15 @@ module JWT
 
       # @api private
       def self.read_public_pem(public_pem)
+        check_pem_string!(public_pem)
         raise KeyError, "Expected a public key PEM, got a private key PEM" if private_pem?(public_pem)
 
-        info = PqcAsn1::DER.parse_pem(public_pem)
+        info = parse_public_pem(public_pem, expected: "a PUBLIC KEY block")
         alg = OID_TO_ALGORITHM[info.oid]
         raise KeyError, "Unknown OID in public PEM: #{info.oid.dotted}" unless alg
         raise KeyError, "Expected a public key PEM, got #{info.format}" unless info.format == :spki
 
+        check_sizes!(alg, info.key, nil)
         [alg, info.key]
       ensure
         info&.key&.wipe! if info&.format == :pkcs8
@@ -399,6 +410,30 @@ module JWT
       end
 
       # @api private
+      def self.check_pem_string!(pem_string)
+        raise KeyError, "Invalid PEM: expected a String, got #{pem_string.class}" unless pem_string.is_a?(String)
+      end
+
+      # @api private
+      #
+      # Parse a non-private PEM with pqc_asn1. Only a `PUBLIC KEY` block
+      # is handed to it, and its parse errors become KeyError, so neither
+      # another label nor bad base64 or DER surfaces as a pqc_asn1 error.
+      # pqc_asn1 0.1.2 raises ArgumentError, not a ParseError, for a
+      # malformed OID inside an otherwise well-formed SPKI. The rescue
+      # covers only this pure parse of in-memory bytes, which never
+      # reaches the ML-DSA backend.
+      def self.parse_public_pem(pem_string, expected: "a PUBLIC KEY or PRIVATE KEY block")
+        raise KeyError, "Invalid PEM: expected #{expected}" unless pem_string.b.include?(PUBLIC_PEM_BEGIN)
+
+        begin
+          PqcAsn1::DER.parse_pem(pem_string)
+        rescue PqcAsn1::ParseError, ArgumentError => e
+          raise KeyError, "Invalid public key PEM: #{e.message}"
+        end
+      end
+
+      # @api private
       def self.private_pem?(pem_string)
         pem_string.is_a?(String) && pem_string.b.include?(PKCS8::PEM_BEGIN)
       end
@@ -410,6 +445,7 @@ module JWT
 
       # @api private
       def self.read_private_pem(pem_string)
+        check_pem_string!(pem_string)
         der = PKCS8.decode_pem(pem_string)
         PKCS8.parse(der)
       ensure
@@ -570,7 +606,8 @@ module JWT
         proc { seed.bytesize.times { |i| seed.setbyte(i, 0) } unless seed.frozen? }
       end
 
-      private_class_method :resolve_algorithm, :resolve_oid!, :read_public_pem, :private_pem?, :from_private_pem,
+      private_class_method :resolve_algorithm, :resolve_oid!, :read_public_pem, :check_pem_string!, :parse_public_pem,
+                           :private_pem?, :from_private_pem,
                            :read_private_pem, :from_pkcs8_contents, :pkcs8_public_key, :from_pkcs8_seed, :from_pkcs8_without_seed_keygen,
                            :from_pkcs8_expanded,
                            :from_expanded_key, :same_bytes?, :warn_legacy_pem

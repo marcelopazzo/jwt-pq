@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `JWT::PQ::JWKSet.loader(url, **options)` returns a callable for ruby-jwt's `jwks:` option that picks up keys an issuer rotates into a remote JWKS. Inside `cache_ttl` it serves the cached set like `JWKSet.fetch`; when ruby-jwt asks again with `invalidate: true` because a token's `kid` is unknown, it revalidates the document with a conditional GET, at most once per URL every `min_refresh_interval` seconds (default 10), since that `kid` is unauthenticated. A forced refresh that fails keeps the cached set. The set holds every member ruby-jwt can build (RSA, EC, OKP with jwt-eddsa, and ML-DSA), on every ruby-jwt 3.x; private key members are dropped and symmetric (`oct`) members left out. Takes the options of `JWKSet.fetch`, except that `strict: true` applies to `AKP` members only (#85)
 
+### Fixed
+
+- `Key.from_pem` and `Key.from_pem_pair` raise `KeyError` for a malformed public key PEM, as they already did for private ones, instead of letting a `PqcAsn1` error, a `TypeError` or a `NoMethodError` through. This covers an argument that is not a String (such as `nil`), empty or garbage text, missing or truncated PEM markers, invalid base64, DER that does not parse (including a malformed OID), and a label other than `PUBLIC KEY` or `PRIVATE KEY`, such as `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`. In `from_pem_pair`, a public key of the wrong size for its algorithm is now reported as such instead of as a `KeyMismatchError` (#PRNUM)
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
