@@ -87,11 +87,7 @@ Break one of these only with the maintainer's explicit decision.
   release.
 - Do not merge, force-push, tag or publish without the maintainer's explicit
   word for that action.
-- **Do not post comments or reviews on PRs or issues**, including replies to
-  a human review. Report in the conversation you were asked from. The repo
-  is public and posts go out under the maintainer's account. The one
-  exception is replying to and resolving Copilot review threads. To correct
-  an issue, edit its body.
+- To correct an issue, edit its body instead of commenting.
 - Do not mention unrelated or private projects, or other gems jwt-pq was
   compared against, anywhere in the repository, commits, issues or PRs.
 - Ruby: double-quoted strings, YARD on public API, `@api private` on the rest.
