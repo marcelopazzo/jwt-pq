@@ -107,20 +107,27 @@ RSpec.describe "PEM serialization" do
   end
 
   describe "error handling" do
+    # id-slh-dsa-sha2-128f (2.16.840.1.101.3.4.3.21), not supported by jwt-pq.
+    let(:slh_dsa_oid) { "\x60\x86\x48\x01\x65\x03\x04\x03\x15".b }
+
+    def tlv(tag, value)
+      JWT::PQ::PKCS8.tlv(tag, value)
+    end
+
+    def slh_dsa_public_pem(key_bytes)
+      der = tlv(0x30, tlv(0x30, tlv(0x06, slh_dsa_oid)) + tlv(0x03, "\x00".b + key_bytes))
+      JWT::PQ::PEM.encode(der, "PUBLIC KEY")
+    end
+
     it "raises for PEM with unknown OID" do
-      # Build a PEM with SLH-DSA OID (not supported by jwt-pq)
-      fake_key = "\x00" * 32
-      der = PqcAsn1::DER.build_spki(PqcAsn1::OID::SLH_DSA_SHA2_128F, fake_key, validate: false)
-      pem = PqcAsn1::PEM.encode(der, "PUBLIC KEY")
+      pem = slh_dsa_public_pem("\x00".b * 32)
 
       expect { JWT::PQ::Key.from_pem(pem) }.to raise_error(JWT::PQ::KeyError, /Unknown OID/)
     end
 
     it "raises for from_pem_pair with unknown public OID" do
       ml_key = JWT::PQ::Key.generate(:ml_dsa_44)
-      fake_pub = "\x00" * 32
-      der = PqcAsn1::DER.build_spki(PqcAsn1::OID::SLH_DSA_SHA2_128F, fake_pub, validate: false)
-      bad_pub_pem = PqcAsn1::PEM.encode(der, "PUBLIC KEY")
+      bad_pub_pem = slh_dsa_public_pem("\x00".b * 32)
 
       expect do
         JWT::PQ::Key.from_pem_pair(public_pem: bad_pub_pem, private_pem: ml_key.private_to_pem)
@@ -129,9 +136,8 @@ RSpec.describe "PEM serialization" do
 
     it "raises for from_pem_pair with unknown private OID" do
       ml_key = JWT::PQ::Key.generate(:ml_dsa_44)
-      fake_sk = "\x00" * 64
-      der = PqcAsn1::DER.build_pkcs8(PqcAsn1::OID::SLH_DSA_SHA2_128F, fake_sk, validate: false)
-      bad_priv_pem = der.to_pem
+      der = tlv(0x30, tlv(0x02, "\x00".b) + tlv(0x30, tlv(0x06, slh_dsa_oid)) + tlv(0x04, "\x00".b * 64))
+      bad_priv_pem = JWT::PQ::PEM.encode(der, "PRIVATE KEY")
 
       expect do
         JWT::PQ::Key.from_pem_pair(public_pem: ml_key.to_pem, private_pem: bad_priv_pem)
@@ -150,7 +156,7 @@ RSpec.describe "PEM serialization" do
 
     def spki_pem(oid_bytes, key_bytes)
       der = tlv(0x30, tlv(0x30, tlv(0x06, oid_bytes)) + tlv(0x03, "\x00".b + key_bytes))
-      PqcAsn1::PEM.encode(der, "PUBLIC KEY")
+      JWT::PQ::PEM.encode(der, "PUBLIC KEY")
     end
 
     def block(label, body = "AAAA")
@@ -184,7 +190,7 @@ RSpec.describe "PEM serialization" do
       der = public_pem.lines[1..-2].join.unpack1("m")
       {
         "DER that does not parse" => [block("PUBLIC KEY"), /Invalid public key PEM/],
-        "trailing DER data" => [PqcAsn1::PEM.encode("#{der}\x00", "PUBLIC KEY"), /Invalid public key PEM/],
+        "trailing DER data" => [JWT::PQ::PEM.encode("#{der}\x00", "PUBLIC KEY"), /Invalid public key PEM/],
         "a malformed OID" => [spki_pem("\x80".b, "x" * 32), /Invalid public key PEM/],
         "a key of the wrong size for its OID" => [spki_pem(JWT::PQ::PKCS8::OIDS["ML-DSA-44"], "x" * 1311),
                                                   /Invalid public key size for ML-DSA-44/]
@@ -239,8 +245,8 @@ RSpec.describe "PEM serialization" do
     end
 
     describe "a public PEM with more than one block" do
-      # A real, well-formed ENCRYPTED PRIVATE KEY PEM, which pqc_asn1
-      # would parse into an EncryptedKeyInfo if handed the whole input.
+      # A real, well-formed ENCRYPTED PRIVATE KEY PEM, whose DER a lenient
+      # parser could read as another kind of key info.
       let(:encrypted_pem) do
         OpenSSL::PKey::EC.generate("prime256v1").private_to_pem(OpenSSL::Cipher.new("aes-256-cbc"), "pw")
       end
