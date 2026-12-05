@@ -26,7 +26,8 @@ classical and ML-DSA tokens side by side until the old key is retired.
 
 - Ruby >= 3.2
 - ruby-jwt >= 3.2 (the `jwt` gem, 3.x). Earlier 3.x releases are affected by [GHSA-c32j-vqhx-rx3x](https://github.com/advisories/GHSA-c32j-vqhx-rx3x), which has no patch release before 3.2.0
-- A C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
+- On x86_64 or aarch64 Linux with glibc 2.28 or later or with musl, and on Apple silicon Macs (macOS 11 or later): nothing else. RubyGems and Bundler install a [precompiled gem](#precompiled-gems) that already contains liboqs
+- Elsewhere, or when installing from source: a C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
 
 ## Installation
 
@@ -38,13 +39,61 @@ gem "jwt-pq"
 gem "ed25519"
 ```
 
-liboqs is automatically compiled from source during gem installation (ML-DSA algorithms only, ~30 seconds).
-This is the default and the recommended setup. If you cannot install CMake, set `JWT_PQ_BACKEND=openssl` to
-use the ML-DSA in OpenSSL 3.5+ instead: see [Backends](#backends).
+On the platforms listed under [Precompiled gems](#precompiled-gems), this installs a gem with liboqs
+already built, and nothing is compiled. Everywhere else, liboqs is compiled from source during gem
+installation (ML-DSA algorithms only, ~30 seconds). Either way jwt-pq uses liboqs, the default and
+recommended backend. Where there is no precompiled gem and you cannot install CMake, set
+`JWT_PQ_BACKEND=openssl` to use the ML-DSA in OpenSSL 3.5+ instead: see [Backends](#backends).
+
+### Precompiled gems
+
+Each jwt-pq release is also published as a gem for these platforms, with the liboqs shared library
+inside. RubyGems and Bundler pick it automatically; installing it runs no build step and needs no
+compiler, `make` or CMake.
+
+| Platform | RubyGems platform | Oldest supported system |
+|---|---|---|
+| Linux x86_64, glibc | `x86_64-linux-gnu` | glibc 2.28 (RHEL 8 and its rebuilds, Debian 10, Ubuntu 20.04) |
+| Linux aarch64, glibc | `aarch64-linux-gnu` | glibc 2.28 |
+| Linux x86_64, musl (Alpine) | `x86_64-linux-musl` | |
+| Linux aarch64, musl (Alpine) | `aarch64-linux-musl` | |
+| macOS, Apple silicon | `arm64-darwin` | macOS 11 |
+
+The library is the same pinned liboqs as the source gem builds, from the same checksummed source and with
+the same build options. Those include liboqs's default `OQS_DIST_BUILD`, which selects CPU-specific code
+at runtime rather than at build time, so the library does not depend on the CPU it was built on. One
+library serves every supported Ruby version. Windows, Intel Macs, 32-bit ARM and other platforms get the
+source gem.
+
+Bundler installs the precompiled gem for the platforms listed under `PLATFORMS` in `Gemfile.lock`. A
+lockfile made on a Mac and deployed to Linux needs the Linux platform too, for example
+`bundle lock --add-platform x86_64-linux`.
+
+To install from source instead, and build liboqs on the host:
+
+```bash
+gem install jwt-pq --platform ruby
+```
+
+```ruby
+# Gemfile
+gem "jwt-pq", force_ruby_platform: true
+```
+
+Do that on a Linux system older than glibc 2.28, to use a system liboqs at install time, or to build
+liboqs yourself. If the bundled library cannot be loaded, the first ML-DSA operation raises
+`JWT::PQ::LiboqsError` with the path, the loader's error and these instructions.
+
+The install options below (`JWT_PQ_USE_SYSTEM_LIBRARIES`, and `JWT_PQ_BACKEND=openssl` at install time)
+are read by the source gem's build step. A precompiled gem runs none, so they change nothing when it is
+installed: it always contains liboqs. At runtime nothing changes: `JWT_PQ_BACKEND=openssl` still selects
+OpenSSL (the bundled liboqs is then not used, but it is still in the gem), and `OQS_LIB` still points
+jwt-pq at another liboqs.
 
 ### Using system liboqs
 
-If you prefer to use a system-installed liboqs:
+If you prefer to use a system-installed liboqs (this builds nothing, and applies to the source gem: add
+`--platform ruby` or `force_ruby_platform: true` as above where a precompiled gem exists):
 
 ```bash
 JWT_PQ_USE_SYSTEM_LIBRARIES=1 gem install jwt-pq
@@ -585,13 +634,15 @@ same on both: a key made on one works on the other.
 | | `:liboqs` (default, recommended) | `:openssl` |
 |---|---|---|
 | Used when | `JWT_PQ_BACKEND` is unset, or `liboqs` | `JWT_PQ_BACKEND=openssl` |
-| Needs | CMake at install, to build the bundled liboqs | Ruby linked against OpenSSL 3.5+, and the `openssl` gem 4.0+ |
+| Needs | nothing with a [precompiled gem](#precompiled-gems); otherwise CMake at install, to build the bundled liboqs | Ruby linked against OpenSSL 3.5+, and the `openssl` gem 4.0+ |
 | Signing | about 3.5x to 4x faster ([measured](#performance-by-backend)) | |
 | Verifying | about 1.7x faster | |
 | `destroy!` | zeroes the private key at once | drops the key; OpenSSL clears it when it is garbage-collected |
 
 ### Which one to use
 
+- **Your platform has a [precompiled gem](#precompiled-gems):** do nothing. The gem comes with liboqs
+  and uses it.
 - **You can install CMake:** do nothing. The gem builds liboqs and uses it.
 - **You cannot install CMake, and Ruby links OpenSSL 3.5+** (Ubuntu 26.04, Debian 13, RHEL 10.1+,
   Homebrew): set `JWT_PQ_BACKEND=openssl` for the install, which then skips the liboqs build, and at
@@ -613,9 +664,11 @@ same on both: a key made on one works on the other.
   `ffi` on a platform it has no precompiled gem for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the
   `ed25519` gem for hybrid mode.
 
-- **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12): CMake is the only way.
+- **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12), on a platform without a precompiled gem: CMake is
+  the only way.
 
-Without CMake and without `JWT_PQ_BACKEND=openssl`, the install fails and says so.
+On a platform without a precompiled gem, or with the source gem, an install without CMake and without
+`JWT_PQ_BACKEND=openssl` fails and says so.
 
 ### Checking and troubleshooting
 
@@ -684,6 +737,11 @@ bundle exec rake compile  # build the vendored liboqs (needs cmake and a C compi
 bundle exec rspec         # run tests
 bundle exec rubocop       # lint
 ```
+
+`bundle exec rake "gem:native[x86_64-linux-gnu]"` packages the library `rake compile` built into the
+precompiled gem for that platform, in `pkg/`; it must be run on that platform. The published gems are built
+by the `native-gems.yml` workflow (in the manylinux_2_28 image for the glibc ones), which also tests and
+installs them, and `rake release` pushes them before the source gem.
 
 See [CLAUDE.md](https://github.com/marcelopazzo/jwt-pq/blob/main/CLAUDE.md) for the other test variants (OpenSSL backend, oldest and newest ruby-jwt).
 
