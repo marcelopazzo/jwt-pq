@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `Key#public_key` returns a frozen, binary-encoded String that the key owns: the key keeps its own copy of the bytes passed to `Key.new` or `Key.from_public_key`. A caller that changed either String in place used to make the key inconsistent, with `JWK#export` and `Key#to_pem` emitting the changed bytes under the old memoized `kid` while verification kept using the original key. Code that modified the String `#public_key` returned now raises `FrozenError`; work on a copy (`key.public_key.dup`) instead (#120)
+
 ### Fixed
 
 - `Key.from_pem` and `Key.from_pem_pair` raise `KeyError` for a malformed public key PEM, as they already did for private ones, instead of letting a `PqcAsn1` error, a `TypeError` or a `NoMethodError` through. This covers an argument that is not a String (such as `nil`), empty or garbage text, missing or truncated PEM markers, invalid base64, DER that does not parse (including a malformed OID), and a label other than `PUBLIC KEY` or `PRIVATE KEY`, such as `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`, including a public key PEM whose first block has another label and is followed by a `PUBLIC KEY` block. In `from_pem_pair`, a public key of the wrong size for its algorithm is now reported as such instead of as a `KeyMismatchError` (#119)
