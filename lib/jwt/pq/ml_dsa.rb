@@ -120,7 +120,7 @@ module JWT
           raise LiboqsError,
                 "The loaded liboqs does not export seeded key generation for #{@algorithm}. " \
                 "Use the liboqs bundled with jwt-pq (unset OQS_LIB, or reinstall without " \
-                "--use-system-libraries) to create keys from a seed."
+                "JWT_PQ_USE_SYSTEM_LIBRARIES) to create keys from a seed."
         end
 
         seed_buf = FFI::MemoryPointer.new(:uint8, SEED_SIZE).put_bytes(0, seed)

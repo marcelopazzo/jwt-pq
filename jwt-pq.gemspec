@@ -33,9 +33,10 @@ Gem::Specification.new do |spec|
   ]
 
   spec.post_install_message = <<~MSG
-    jwt-pq compiles liboqs from source during installation (needs cmake).
+    By default jwt-pq compiles liboqs from source during installation
+    (needs cmake).
     To use a system liboqs:
-      gem install jwt-pq -- --use-system-libraries
+      gem install jwt-pq -- JWT_PQ_USE_SYSTEM_LIBRARIES=1
     To use the ML-DSA in OpenSSL 3.5+ instead of liboqs, set
     JWT_PQ_BACKEND=openssl for the install (it skips the liboqs build, so
     no cmake is needed) and at runtime. That also needs the openssl gem
@@ -52,9 +53,13 @@ Gem::Specification.new do |spec|
     end
   end
 
-  spec.extensions = ["ext/jwt/pq/extconf.rb"]
+  # A Rakefile, not extconf.rb: RubyGems then runs no make, so a host that
+  # builds nothing (JWT_PQ_BACKEND=openssl) needs no build tools.
+  spec.extensions = ["ext/jwt/pq/Rakefile"]
   spec.require_paths = ["lib"]
 
   spec.add_dependency "ffi", "~> 1.15"
   spec.add_dependency "jwt", "~> 3.0"
+  # Runs the extension's Rakefile at install.
+  spec.add_dependency "rake", "~> 13.0"
 end

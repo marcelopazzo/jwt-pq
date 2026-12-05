@@ -46,12 +46,17 @@ use the ML-DSA in OpenSSL 3.5+ instead: see [Backends](#backends).
 If you prefer to use a system-installed liboqs:
 
 ```bash
-gem install jwt-pq -- --use-system-libraries
-# or
 JWT_PQ_USE_SYSTEM_LIBRARIES=1 gem install jwt-pq
+# or
+gem install jwt-pq -- JWT_PQ_USE_SYSTEM_LIBRARIES=1
 # or in Bundler
-bundle config build.jwt-pq --use-system-libraries
+bundle config build.jwt-pq JWT_PQ_USE_SYSTEM_LIBRARIES=1
 ```
+
+The install runs the extension through Rake, so options are given as `NAME=value`. A `--flag`
+after `--` makes the install fail with `invalid option`: that includes `--use-system-libraries`,
+which jwt-pq 0.9 and earlier suggested but ignored, and flags meant for another gem installed in
+the same command.
 
 You can also point to a specific library with `OQS_LIB=/path/to/liboqs.dylib`.
 
@@ -603,9 +608,9 @@ same on both: a key made on one works on the other.
   gem "openssl", ">= 4.0"
   ```
 
-  jwt-pq then compiles nothing, but RubyGems still runs `make` on the empty Makefile the install writes, so
-  `make` must be installed. Other gems can still need a compiler: `ffi` on a platform it has no precompiled gem
-  for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the `ed25519` gem for hybrid mode.
+  jwt-pq then builds nothing and needs no build tools, not even `make`. Other gems can still need a compiler:
+  `ffi` on a platform it has no precompiled gem for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the
+  `ed25519` gem for hybrid mode.
 
 - **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12): CMake is the only way.
 

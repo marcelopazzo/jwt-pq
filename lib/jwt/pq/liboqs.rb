@@ -61,7 +61,7 @@ module JWT
             ["the vendored library (#{vendored})", "Reinstall jwt-pq to rebuild it."]
           else
             ["the system liboqs",
-             "Upgrade it, or reinstall jwt-pq without --use-system-libraries to build the bundled one."]
+             "Upgrade it, or reinstall jwt-pq without JWT_PQ_USE_SYSTEM_LIBRARIES to build the bundled one."]
           end
 
         "liboqs was loaded from #{loaded}, but it does not provide the expected " \

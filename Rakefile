@@ -5,12 +5,9 @@ require "rspec/core/rake_task"
 
 RSpec::Core::RakeTask.new(:spec)
 
-desc "Compile the liboqs extension"
+desc "Build the bundled liboqs into lib/jwt/pq/vendor"
 task :compile do
-  Dir.chdir("ext/jwt/pq") do
-    ruby "extconf.rb"
-    sh "make"
-  end
+  ruby "ext/jwt/pq/build.rb"
 end
 
 task default: :spec

@@ -1,6 +1,14 @@
 # frozen_string_literal: true
 
-require "mkmf"
+# Builds the pinned liboqs into lib/jwt/pq/vendor, or skips the build.
+# RubyGems runs it at install through ext/jwt/pq/Rakefile; `rake compile`
+# runs it in a checkout. jwt-pq compiles nothing for Ruby itself, so no
+# Makefile is written and neither make nor mkmf is used.
+#
+# Settings are environment variables. At install they can also be given
+# as rake arguments, which rake turns into environment variables:
+#   gem install jwt-pq -- JWT_PQ_USE_SYSTEM_LIBRARIES=1
+
 require "fileutils"
 require "net/http"
 require "uri"
@@ -17,15 +25,13 @@ LIBOQS_URL = "https://github.com/open-quantum-safe/liboqs/archive/refs/tags/#{LI
 PACKAGE_ROOT_DIR = File.expand_path("../../..", __dir__)
 VENDOR_DIR = File.join(PACKAGE_ROOT_DIR, "lib", "jwt", "pq", "vendor")
 
-def write_dummy_makefile
-  File.write("Makefile", <<~MAKEFILE)
-    all:
-    \t@echo "jwt-pq: nothing to compile"
-    install:
-    \t@echo "jwt-pq: nothing to install"
-    clean:
-    \t@echo "jwt-pq: nothing to clean"
-  MAKEFILE
+# The path of an executable on PATH, or nil.
+def find_executable(name)
+  ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |dir|
+    path = File.join(dir, name)
+    return path if File.file?(path) && File.executable?(path)
+  end
+  nil
 end
 
 # A JWT_PQ_BACKEND that names no backend is treated as liboqs, as at
@@ -39,8 +45,7 @@ def unknown_backend_notice
 end
 
 def use_system_libraries?
-  ENV.key?("JWT_PQ_USE_SYSTEM_LIBRARIES") ||
-    enable_config("system-libraries", false)
+  ENV.key?("JWT_PQ_USE_SYSTEM_LIBRARIES")
 end
 
 # JWT_PQ_BACKEND=openssl, the variable that selects the OpenSSL backend at
@@ -94,7 +99,6 @@ def skip_build_for_openssl(reason)
       or install cmake and reinstall jwt-pq to build liboqs.
     MSG
   end
-  write_dummy_makefile
   exit 0
 end
 
@@ -116,7 +120,7 @@ def check_cmake!
 
       Alternatively:
       - install liboqs yourself and use
-          gem install jwt-pq -- --use-system-libraries
+          gem install jwt-pq -- JWT_PQ_USE_SYSTEM_LIBRARIES=1
       - or use the ML-DSA in OpenSSL 3.5+ instead of liboqs: set
           JWT_PQ_BACKEND=openssl
         for this install and at runtime (needs the openssl gem
@@ -247,8 +251,7 @@ end
 # --- Main ---
 
 if use_system_libraries?
-  $stdout.puts "jwt-pq: using system liboqs (--use-system-libraries)"
-  write_dummy_makefile
+  $stdout.puts "jwt-pq: using system liboqs (JWT_PQ_USE_SYSTEM_LIBRARIES)"
   exit 0
 end
 
@@ -276,5 +279,3 @@ if lib_path
 else
   abort "ERROR: liboqs shared library not found after build"
 end
-
-write_dummy_makefile

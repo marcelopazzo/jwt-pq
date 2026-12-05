@@ -155,6 +155,45 @@ jobs:
           cd /tmp && ruby -e 'require "jwt/pq"; abort "backend: #{JWT::PQ.backend}" unless JWT::PQ.backend == :openssl' \
             && ruby "$GITHUB_WORKSPACE/bin/smoke.rb"
 
+  no-compiler:
+    # Installing on the OpenSSL backend needs no build tools (#86): the
+    # official ruby:4.0-slim-trixie image has no compiler, make or cmake,
+    # links Ruby against Debian's OpenSSL 3.5 and ships the openssl gem 4.0.
+    # The extension is a Rakefile, so RubyGems runs no make. git is
+    # installed for the gemspec's file list.
+    name: Install without build tools (Ruby 4.0, slim trixie)
+    runs-on: ubuntu-24.04
+    container: ruby:4.0-slim-trixie
+    env:
+      JWT_PQ_BACKEND: openssl
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check there is no compiler, make or cmake
+        run: |
+          for tool in cc c++ gcc g++ clang make cmake; do
+            if command -v "$tool"; then echo "unexpected $tool"; exit 1; fi
+          done
+
+      - name: Build the gem
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gem build jwt-pq.gemspec
+
+      - name: Install the built gem
+        run: |
+          gem install jwt-pq-*.gem
+          # The extension ran and skipped the liboqs build.
+          grep -rq "not building liboqs" "$(gem env gemdir)/extensions"
+
+      - name: Smoke test on the OpenSSL backend
+        run: |
+          cd /tmp && ruby -e 'require "jwt/pq"; abort "backend: #{JWT::PQ.backend}" unless JWT::PQ.backend == :openssl' \
+            && ruby "$GITHUB_WORKSPACE/bin/smoke.rb"
+
   smoke:
     name: Smoke test
     runs-on: ubuntu-24.04

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Hybrid mode docs and messages name the gem it actually needs: the README, the post-install message and the `MissingDependencyError` raised by `HybridKey` now say to add `ed25519`, instead of `jwt-eddsa`. jwt-pq has never depended on `jwt-eddsa`; it still works, since it depends on `ed25519` (#125)
 - `Key.from_pem` and `Key.from_pem_pair` reject an ML-DSA public key PEM whose AlgorithmIdentifier carries parameters, which RFC 9881 forbids and which were ignored before, as private key PEMs already did. The OID must also be in its canonical DER encoding: an ML-DSA OID with a non-minimally encoded arc was accepted before (#86)
+- **Breaking:** the gem's extension is a Rakefile (`ext/jwt/pq/Rakefile`) instead of `extconf.rb`, so RubyGems runs no `make`, and an install that builds nothing (`JWT_PQ_BACKEND=openssl`, or a system liboqs) needs no build tools at all. Install options are now environment variables, or `NAME=value` arguments after `--`: use `gem install jwt-pq -- JWT_PQ_USE_SYSTEM_LIBRARIES=1` or `bundle config build.jwt-pq JWT_PQ_USE_SYSTEM_LIBRARIES=1`. `--enable-system-libraries` is gone. `--use-system-libraries`, which the README and the install messages suggested, never took effect (liboqs was built anyway) and now fails. Any `--flag` after `--` makes the install fail with rake's `invalid option`, including flags meant for another gem in the same `gem install` command. `rake` is now a runtime dependency, to run the extension (#86)
+- CI installs the built gem on the OpenSSL backend in the `ruby:4.0-slim-trixie` image, which has no compiler, `make` or cmake, and runs the smoke test (#86)
 
 ### Removed
 

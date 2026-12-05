@@ -41,7 +41,10 @@ raises on an unsupported member in 3.0 and drops it in 3.3.
   `jwk_akp.rb` (ruby-jwt's JWK API), `jwk_set.rb`, `jwks_loader.rb` (remote
   JWKS with cache, ETag, stale fallback), `jwks_remote_loader.rb` (the
   `jwks:` callable, `JWKSet.loader`), `hybrid_key.rb`, `algorithms/`.
-- `ext/jwt/pq/extconf.rb` downloads and builds the pinned liboqs, or skips it.
+- `ext/jwt/pq/build.rb` downloads and builds the pinned liboqs, or skips it.
+  RubyGems runs it through `ext/jwt/pq/Rakefile` (no make, no mkmf), so
+  install options are environment variables or rake `VAR=value` arguments;
+  a `--flag` after `gem install jwt-pq --` makes rake fail.
 - `.github/workflows`: `ci.yml`, `interop.yml` (Python and Node `jose`),
   `system-libraries.yml`, `liboqs-upstream-check.yml`, `release.yml`, `docs.yml`.
 
