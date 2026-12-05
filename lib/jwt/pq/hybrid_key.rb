@@ -42,9 +42,11 @@ module JWT
       # @param ed25519 [Ed25519::SigningKey, Ed25519::VerifyKey] Ed25519 key.
       # @param ml_dsa [JWT::PQ::Key] ML-DSA keypair.
       # @raise [MissingDependencyError] if the `ed25519` gem is not installed.
-      # @raise [KeyError] if `ed25519` is not one of the accepted key types.
+      # @raise [KeyError] if `ed25519` is not one of the accepted key types,
+      #   or `ml_dsa` is not a {JWT::PQ::Key}.
       def initialize(ed25519:, ml_dsa:)
         require_eddsa_dependency!
+        raise KeyError, "Expected JWT::PQ::Key, got #{ml_dsa.class}" unless ml_dsa.is_a?(Key)
 
         @ml_dsa_key = ml_dsa
         @op_mutex = Mutex.new
@@ -70,6 +72,7 @@ module JWT
       #   `:ml_dsa_65`, `:ml_dsa_87`. Defaults to `:ml_dsa_65`.
       # @return [HybridKey] a full hybrid keypair (signing + verification).
       # @raise [MissingDependencyError] if the `ed25519` gem is not installed.
+      # @raise [UnsupportedAlgorithmError] if `ml_dsa_algorithm` is not recognized.
       def self.generate(ml_dsa_algorithm = :ml_dsa_65)
         require_eddsa_dependency!
 
