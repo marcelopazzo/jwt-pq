@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-05
+
 ### Added
 
 - `JWT::PQ::JWKSet.loader(url, **options)` returns a callable for ruby-jwt's `jwks:` option that picks up keys an issuer rotates into a remote JWKS. Inside `cache_ttl` it serves the cached set like `JWKSet.fetch`; when ruby-jwt asks again with `invalidate: true` because a token's `kid` is unknown, it revalidates the document with a conditional GET, at most once per URL every `min_refresh_interval` seconds (default 10), since that `kid` is unauthenticated. A forced refresh that fails keeps the cached set. The set holds every member ruby-jwt can build (RSA, EC, OKP with jwt-eddsa, and ML-DSA), on every ruby-jwt 3.x; private key members are dropped and symmetric (`oct`) members left out. Takes the options of `JWKSet.fetch`, except that `strict: true` applies to `AKP` members only (#85)
@@ -263,7 +265,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/marcelopazzo/jwt-pq/compare/v0.6.1...v0.6.2
