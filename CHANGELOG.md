@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Documentation fix — action required if you copied the migration guide's verifier.** The `verify` example in `MIGRATING.md` ("Teach every verifier to accept both"), as shipped in 0.8.0, rescued `JWT::PQ::Error` to turn an unreachable or malformed JWKS into a `JWT::DecodeError`. That also caught `JWT::PQ::BackendError` (and its subclass `LiboqsError`), raised when the ML-DSA backend cannot run on the host, so a broken host showed up as rejected tokens instead of a visible error. The example now rescues only `JWT::PQ::JWKSFetchError` and `JWT::PQ::KeyError`. The library code itself was not affected. If your code uses the old form, narrow the `rescue` to those two classes (#115)
 - Arguments of the wrong type raise jwt-pq errors instead of `NoMethodError`: an algorithm that is not a Symbol or String (`Key.generate(nil)`, `Key.new`, `Key.from_public_key`, `Key.from_seed`, `HybridKey.generate`, `JWT::PQ.seed_keygen_available?`) raises `UnsupportedAlgorithmError`, and key bytes that are not a String raise `KeyError`. `HybridKey.new` raises `KeyError` when `ml_dsa:` is not a `JWT::PQ::Key`, instead of accepting it and failing at the first sign or verify (#118)
 
 ## [0.8.0] - 2026-12-04
