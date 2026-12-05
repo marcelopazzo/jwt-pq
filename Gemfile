@@ -15,6 +15,6 @@ end
 
 group :test do
   gem "jwt-eddsa", "~> 2.0"
-  gem "simplecov", require: false
+  gem "simplecov", ">= 1.0", require: false
   gem "simplecov-cobertura", require: false
 end

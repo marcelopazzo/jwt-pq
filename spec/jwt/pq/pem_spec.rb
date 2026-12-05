@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "openssl"
+
 RSpec.describe "PEM serialization" do
   JWT::PQ::MlDsa::ALGORITHMS.each_key do |alg_name|
     context "with #{alg_name}" do
@@ -134,6 +136,148 @@ RSpec.describe "PEM serialization" do
       expect do
         JWT::PQ::Key.from_pem_pair(public_pem: ml_key.to_pem, private_pem: bad_priv_pem)
       end.to raise_error(JWT::PQ::KeyError, /Unknown OID/)
+    end
+  end
+
+  describe "malformed input" do
+    let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
+    let(:public_pem) { key.to_pem }
+    let(:private_pem) { key.private_to_pem }
+
+    def tlv(tag, value)
+      JWT::PQ::PKCS8.tlv(tag, value)
+    end
+
+    def spki_pem(oid_bytes, key_bytes)
+      der = tlv(0x30, tlv(0x30, tlv(0x06, oid_bytes)) + tlv(0x03, "\x00".b + key_bytes))
+      PqcAsn1::PEM.encode(der, "PUBLIC KEY")
+    end
+
+    def block(label, body = "AAAA")
+      "-----BEGIN #{label}-----\n#{body}\n-----END #{label}-----\n"
+    end
+
+    # Each case: name => [input, message the KeyError must match].
+    def non_string_inputs
+      {
+        "nil" => [nil, /expected a String, got NilClass/],
+        "an Integer" => [42, /expected a String, got Integer/],
+        "a Symbol" => [:pem, /expected a String, got Symbol/]
+      }
+    end
+
+    def malformed_public_inputs
+      non_string_inputs.merge(
+        "an empty String" => ["", /expected a PUBLIC KEY/],
+        "garbage text" => ["garbage", /expected a PUBLIC KEY/],
+        "a PEM without its BEGIN marker" => [public_pem.lines.drop(1).join, /expected a PUBLIC KEY/],
+        "a truncated PEM" => [public_pem[0, 200], /Invalid public key PEM/],
+        "invalid base64" => [block("PUBLIC KEY", "!!!!"), /Invalid public key PEM.*Base64/],
+        "an ENCRYPTED PRIVATE KEY block" => [block("ENCRYPTED PRIVATE KEY"), /expected a PUBLIC KEY/],
+        "an RSA PRIVATE KEY block" => [block("RSA PRIVATE KEY"), /expected a PUBLIC KEY/],
+        "a CERTIFICATE block" => [public_pem.gsub("PUBLIC KEY", "CERTIFICATE"), /expected a PUBLIC KEY/]
+      ).merge(malformed_public_der)
+    end
+
+    # PUBLIC KEY blocks with valid base64 whose DER is wrong.
+    def malformed_public_der
+      der = public_pem.lines[1..-2].join.unpack1("m")
+      {
+        "DER that does not parse" => [block("PUBLIC KEY"), /Invalid public key PEM/],
+        "trailing DER data" => [PqcAsn1::PEM.encode("#{der}\x00", "PUBLIC KEY"), /Invalid public key PEM/],
+        "a malformed OID" => [spki_pem("\x80".b, "x" * 32), /Invalid public key PEM/],
+        "a key of the wrong size for its OID" => [spki_pem(JWT::PQ::PKCS8::OIDS["ML-DSA-44"], "x" * 1311),
+                                                  /Invalid public key size for ML-DSA-44/]
+      }
+    end
+
+    # Inputs that carry a PRIVATE KEY BEGIN marker, so that both
+    # .from_pem and from_pem_pair's private_pem: read them as PKCS#8.
+    def malformed_private_blocks
+      {
+        "a truncated PEM" => [private_pem[0, 40], /no complete PRIVATE KEY block/],
+        "invalid base64" => [block("PRIVATE KEY", "!!!!"), /invalid base64/],
+        "DER that does not parse" => [block("PRIVATE KEY"), /Malformed PKCS#8/]
+      }
+    end
+
+    describe ".from_pem" do
+      it "raises KeyError for every kind of malformed input" do
+        malformed_public_inputs.merge(malformed_private_blocks.transform_keys { |k| "private: #{k}" })
+                               .each do |name, (input, message)|
+          expect { JWT::PQ::Key.from_pem(input) }.to raise_error(JWT::PQ::KeyError, message), name
+        end
+      end
+    end
+
+    describe ".from_pem_pair" do
+      it "raises KeyError for every kind of malformed public_pem" do
+        malformed_public_inputs.each do |name, (input, message)|
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: input, private_pem: private_pem) }
+            .to raise_error(JWT::PQ::KeyError, message), name
+        end
+      end
+
+      it "raises KeyError for every kind of malformed private_pem" do
+        non_string_inputs.merge(
+          "an empty String" => ["", /no complete PRIVATE KEY block/],
+          "garbage text" => ["garbage", /no complete PRIVATE KEY block/],
+          "an ENCRYPTED PRIVATE KEY block" => [block("ENCRYPTED PRIVATE KEY"), /no complete PRIVATE KEY block/],
+          "a public key PEM" => [public_pem, /no complete PRIVATE KEY block/]
+        ).merge(malformed_private_blocks).each do |name, (input, message)|
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: public_pem, private_pem: input) }
+            .to raise_error(JWT::PQ::KeyError, message), name
+        end
+      end
+    end
+
+    it "lets a BackendError from the key import through unchanged" do
+      pem = public_pem
+      allow(JWT::PQ::Backend).to receive(:ml_dsa).and_raise(JWT::PQ::BackendError, "no backend")
+
+      expect { JWT::PQ::Key.from_pem(pem) }.to raise_error(JWT::PQ::BackendError, "no backend")
+    end
+
+    describe "a public PEM with more than one block" do
+      # A real, well-formed ENCRYPTED PRIVATE KEY PEM, which pqc_asn1
+      # would parse into an EncryptedKeyInfo if handed the whole input.
+      let(:encrypted_pem) do
+        OpenSSL::PKey::EC.generate("prime256v1").private_to_pem(OpenSSL::Cipher.new("aes-256-cbc"), "pw")
+      end
+
+      def first_block_not_public
+        {
+          "an ENCRYPTED PRIVATE KEY block, then a PUBLIC KEY block" => encrypted_pem + public_pem,
+          "an ENCRYPTED PRIVATE KEY block, then a bare PUBLIC KEY marker" =>
+            "#{encrypted_pem}-----BEGIN PUBLIC KEY-----\n",
+          "a CERTIFICATE block, then a PUBLIC KEY block" => block("CERTIFICATE") + public_pem
+        }
+      end
+
+      it "raises KeyError from .from_pem when the first block is not a PUBLIC KEY" do
+        first_block_not_public.each do |name, input|
+          expect { JWT::PQ::Key.from_pem(input) }
+            .to raise_error(JWT::PQ::KeyError, /Invalid public key PEM.*PUBLIC KEY/), name
+        end
+      end
+
+      it "raises KeyError from .from_pem_pair when the first public_pem block is not a PUBLIC KEY" do
+        first_block_not_public.each do |name, input|
+          expect { JWT::PQ::Key.from_pem_pair(public_pem: input, private_pem: private_pem) }
+            .to raise_error(JWT::PQ::KeyError, /Invalid public key PEM.*PUBLIC KEY/), name
+        end
+      end
+
+      it "reads the first block when it is a PUBLIC KEY" do
+        input = public_pem + encrypted_pem
+
+        expect(JWT::PQ::Key.from_pem(input).public_key).to eq(key.public_key)
+        expect(JWT::PQ::Key.from_pem_pair(public_pem: input, private_pem: private_pem).private?).to be(true)
+      end
+
+      it "reads a private PEM followed by a public PEM through .from_pem as a private key" do
+        expect(JWT::PQ::Key.from_pem(private_pem + public_pem).private?).to be(true)
+      end
     end
   end
 end

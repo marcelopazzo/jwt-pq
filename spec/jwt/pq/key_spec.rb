@@ -78,6 +78,35 @@ RSpec.describe JWT::PQ::Key do
         described_class.new(algorithm: "ML-DSA-44", public_key: valid_pk, private_key: "x" * 10)
       end.to raise_error(JWT::PQ::KeyError, /private key size/)
     end
+
+    [nil, 44, Object.new].each do |bad|
+      it "raises UnsupportedAlgorithmError for a #{bad.class} algorithm" do
+        valid_pk = "\x00" * 1312
+        expect { described_class.generate(bad) }.to raise_error(JWT::PQ::UnsupportedAlgorithmError, /#{bad.class}/)
+        expect { described_class.new(algorithm: bad, public_key: valid_pk) }
+          .to raise_error(JWT::PQ::UnsupportedAlgorithmError, /#{bad.class}/)
+        expect { described_class.from_public_key(bad, valid_pk) }
+          .to raise_error(JWT::PQ::UnsupportedAlgorithmError, /#{bad.class}/)
+        expect { described_class.from_seed(bad, "\x00" * 32) }
+          .to raise_error(JWT::PQ::UnsupportedAlgorithmError, /#{bad.class}/)
+      end
+    end
+
+    [nil, 1312, ["\x00"] * 1312].each do |bad|
+      it "raises KeyError for a #{bad.class} public key" do
+        expect { described_class.new(algorithm: :ml_dsa_44, public_key: bad) }
+          .to raise_error(JWT::PQ::KeyError, /public key.*#{bad.class}/)
+        expect { described_class.from_public_key(:ml_dsa_44, bad) }
+          .to raise_error(JWT::PQ::KeyError, /public key.*#{bad.class}/)
+      end
+    end
+
+    [2560, ["\x00"] * 2560].each do |bad|
+      it "raises KeyError for a #{bad.class} private key" do
+        expect { described_class.new(algorithm: :ml_dsa_44, public_key: "\x00" * 1312, private_key: bad) }
+          .to raise_error(JWT::PQ::KeyError, /private key.*#{bad.class}/)
+      end
+    end
   end
 
   describe "#inspect" do

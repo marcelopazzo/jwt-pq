@@ -69,8 +69,9 @@ module JWT
     # @param algorithm [Symbol, String, nil] a parameter set such as
     #   `:ml_dsa_65`, or nil for all three.
     # @return [Boolean]
+    # @raise [UnsupportedAlgorithmError] if `algorithm` is not recognized.
     def self.seed_keygen_available?(algorithm = nil)
-      names = algorithm ? [Key.send(:resolve_algorithm, algorithm)] : MlDsa::ALGORITHMS.keys
+      names = algorithm.nil? ? MlDsa::ALGORITHMS.keys : [Key.send(:resolve_algorithm, algorithm)]
       names.all? { |name| Backend.ml_dsa(name).seed_keypair_available? }
     end
 

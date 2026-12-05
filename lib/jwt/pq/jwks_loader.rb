@@ -680,7 +680,7 @@ module JWT
           raise JWKSFetchError, "Network error fetching JWKS from #{uri}: #{e.message}"
         end
 
-        # :nocov: — real HTTP path; unit tests stub this method.
+        # simplecov:disable — real HTTP path; unit tests stub this method.
         def perform_request(uri, etag, timeout, open_timeout, &)
           http = Net::HTTP.new(uri.host, uri.port)
           http.use_ssl = (uri.scheme == "https")
@@ -696,7 +696,7 @@ module JWT
 
           http.request(req, &)
         end
-        # :nocov:
+        # simplecov:enable
 
         def handle_response(response, max_body_bytes)
           case response
