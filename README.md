@@ -165,6 +165,12 @@ with OpenSSL 3.5 and later in both directions:
   writes `both`), checks that the parts of the key agree, and needs
   `from_pem_pair` only for an `expandedKey` PEM without a public key.
 
+A malformed PEM (an argument that is not a String, bad markers or
+base64, DER that does not parse, a label other than `PUBLIC KEY` or
+`PRIVATE KEY`, or a key of the wrong size) raises `JWT::PQ::KeyError`.
+A public key PEM is read from its first block, which must be a
+`PUBLIC KEY` block.
+
 Loading a PEM that holds only a seed needs seeded key generation for its
 parameter set (see [Keys from a seed](#keys-from-a-seed); the bundled
 liboqs always has it, and `JWT::PQ.seed_keygen_available?` tells). Without

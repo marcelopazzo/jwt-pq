@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Key.from_pem` and `Key.from_pem_pair` raise `KeyError` for a malformed public key PEM, as they already did for private ones, instead of letting a `PqcAsn1` error, a `TypeError` or a `NoMethodError` through. This covers an argument that is not a String (such as `nil`), empty or garbage text, missing or truncated PEM markers, invalid base64, DER that does not parse (including a malformed OID), and a label other than `PUBLIC KEY` or `PRIVATE KEY`, such as `ENCRYPTED PRIVATE KEY` or `CERTIFICATE`, including a public key PEM whose first block has another label and is followed by a `PUBLIC KEY` block. In `from_pem_pair`, a public key of the wrong size for its algorithm is now reported as such instead of as a `KeyMismatchError` (#119)
+
 ## [0.8.1] - 2026-12-05
 
 ### Added
