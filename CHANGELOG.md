@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `JWT::PQ::JWKSet.loader(url, **options)` returns a callable for ruby-jwt's `jwks:` option that picks up keys an issuer rotates into a remote JWKS. Inside `cache_ttl` it serves the cached set like `JWKSet.fetch`; when ruby-jwt asks again with `invalidate: true` because a token's `kid` is unknown, it revalidates the document with a conditional GET, at most once per URL every `min_refresh_interval` seconds (default 10), since that `kid` is unauthenticated. A forced refresh that fails keeps the cached set. The set holds every member ruby-jwt can build (RSA, EC, OKP with jwt-eddsa, and ML-DSA), on every ruby-jwt 3.x; private key members are dropped and symmetric (`oct`) members left out. Takes the options of `JWKSet.fetch`, except that `strict: true` applies to `AKP` members only (#85)
 
+### Fixed
+
+- **Documentation fix — action required if you copied the migration guide's verifier.** The `verify` example in `MIGRATING.md` ("Teach every verifier to accept both"), as shipped in 0.8.0, rescued `JWT::PQ::Error` to turn an unreachable or malformed JWKS into a `JWT::DecodeError`. That also caught `JWT::PQ::BackendError` (and its subclass `LiboqsError`), raised when the ML-DSA backend cannot run on the host, so a broken host showed up as rejected tokens instead of a visible error. The example now rescues only `JWT::PQ::JWKSFetchError` and `JWT::PQ::KeyError`. The library code itself was not affected. If your code uses the old form, narrow the `rescue` to those two classes (#115)
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
