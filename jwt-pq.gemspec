@@ -28,8 +28,8 @@ Gem::Specification.new do |spec|
   }
 
   spec.requirements = [
-    "C compiler (gcc or clang)",
-    "cmake >= 3.15, unless JWT_PQ_BACKEND=openssl (Ruby linked against OpenSSL >= 3.5, openssl gem >= 4.0)"
+    "C compiler (gcc or clang) and cmake >= 3.15, unless JWT_PQ_BACKEND=openssl " \
+    "(Ruby linked against OpenSSL >= 3.5, openssl gem >= 4.0)"
   ]
 
   spec.post_install_message = <<~MSG
@@ -57,8 +57,4 @@ Gem::Specification.new do |spec|
 
   spec.add_dependency "ffi", "~> 1.15"
   spec.add_dependency "jwt", "~> 3.0"
-  # Pre-1.0 crypto dependency: tightened to `~> 0.1.0` (patch-only) so a
-  # 0.2.0 release with a potential API break does not silently upgrade.
-  # Bump manually after vetting each new minor.
-  spec.add_dependency "pqc_asn1", "~> 0.1.0"
 end

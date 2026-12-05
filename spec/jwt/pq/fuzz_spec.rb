@@ -9,7 +9,7 @@ require "openssl"
 # Anything reaching JWK/JWKS or PEM import from the wire (HTTP, disk,
 # configuration, user payload) is attacker-influenced. The contract is
 # that malformed input only ever surfaces as JWT::PQ::KeyError — never
-# NoMethodError, TypeError, ArgumentError, JSON::ParserError, a PqcAsn1
+# NoMethodError, TypeError, ArgumentError, JSON::ParserError, an OpenSSL::ASN1
 # error, or an FFI crash.
 #
 # Deterministic seed so failures are reproducible; batch reporting so
@@ -175,8 +175,8 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS / PEM input" do
     let(:key) { JWT::PQ::Key.generate(:ml_dsa_44) }
     let(:labels) { ["PUBLIC KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "RSA PRIVATE KEY", "CERTIFICATE", ""] }
     let(:base64_chars) { [*"A".."Z", *"a".."z", *"0".."9", "+", "/", "=", "!", "-", " ", "\n"] }
-    # A well-formed ENCRYPTED PRIVATE KEY PEM, which pqc_asn1 parses into
-    # something other than a public or private key info.
+    # A well-formed ENCRYPTED PRIVATE KEY PEM: neither a public nor a
+    # private key info.
     let(:encrypted_pem) do
       OpenSSL::PKey::EC.generate("prime256v1").private_to_pem(OpenSSL::Cipher.new("aes-256-cbc"), "pw")
     end
@@ -205,7 +205,7 @@ RSpec.describe "Fuzz: parsing untrusted JWK / JWKS / PEM input" do
     def flip_der(pem, prng, label)
       der = pem_parts(pem)[1].unpack1("m").b
       prng.rand(1..4).times { der.setbyte(prng.rand(der.bytesize), prng.rand(256)) }
-      PqcAsn1::PEM.encode(der, label)
+      JWT::PQ::PEM.encode(der, label)
     end
 
     def pem_mutators(pem, label)

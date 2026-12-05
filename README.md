@@ -12,7 +12,7 @@ Post-quantum JWT signatures for Ruby. Adds **ML-DSA** (FIPS 204) support to the 
 - ML-DSA-44, ML-DSA-65, and ML-DSA-87 algorithms
 - Hybrid EdDSA + ML-DSA dual signatures
 - Drop-in integration with `JWT.encode` / `JWT.decode`
-- PEM serialization: SPKI public keys via [pqc_asn1](https://github.com/msuliq/pqc_asn1), RFC 9881 PKCS#8 private keys
+- PEM serialization: SPKI public keys and RFC 9881 PKCS#8 private keys, both interoperable with OpenSSL 3.5+
 - JWK export/import with RFC 7638 thumbprints and RFC 9278 thumbprint URIs
 
 ## Migrating from RS256, ES256 or EdDSA
@@ -25,8 +25,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 ## Requirements
 
 - Ruby >= 3.2
-- A C compiler (gcc or clang)
-- CMake >= 3.15, to build the bundled liboqs. Not needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
+- A C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
 
 ## Installation
 
@@ -603,6 +602,10 @@ same on both: a key made on one works on the other.
   ```ruby
   gem "openssl", ">= 4.0"
   ```
+
+  jwt-pq then compiles nothing, but RubyGems still runs `make` on the empty Makefile the install writes, so
+  `make` must be installed. Other gems can still need a compiler: `ffi` on a platform it has no precompiled gem
+  for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the `ed25519` gem for hybrid mode.
 
 - **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12): CMake is the only way.
 

@@ -34,7 +34,7 @@ In scope:
 Out of scope (report upstream):
 
 - Vulnerabilities in [liboqs](https://github.com/open-quantum-safe/liboqs) itself — report to the liboqs maintainers
-- Vulnerabilities in [ruby-jwt](https://github.com/jwt/ruby-jwt), [ed25519](https://github.com/RubyCrypto/ed25519), or [pqc_asn1](https://github.com/msuliq/pqc_asn1) — report to those projects
+- Vulnerabilities in [ruby-jwt](https://github.com/jwt/ruby-jwt) or [ed25519](https://github.com/RubyCrypto/ed25519) — report to those projects
 
 ## Upstream liboqs advisories
 

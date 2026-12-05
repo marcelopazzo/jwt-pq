@@ -22,11 +22,11 @@ module JWT
     #     expandedKey     OCTET STRING,
     #     both            SEQUENCE { seed OCTET STRING, expandedKey OCTET STRING } }
     #
-    # pqc_asn1 0.1.2 cannot read version 1 (needed for a public key, per
-    # RFC 5958) and writes `publicKey` without the BIT STRING unused-bits
-    # byte, which OpenSSL rejects. Documents written that way by jwt-pq
-    # before 0.8.0 are still read: their `privateKey` is the bare expanded
-    # key, and their `publicKey` is the bare public key.
+    # jwt-pq before 0.8.0 wrote these documents through pqc_asn1, which
+    # wrote `publicKey` without the BIT STRING unused-bits byte (OpenSSL
+    # rejects that). Documents written that way are still read: their
+    # `privateKey` is the bare expanded key, and their `publicKey` is the
+    # bare public key.
     module PKCS8 # rubocop:disable Metrics/ModuleLength
       # OID content bytes for id-ml-dsa-44/65/87 (2.16.840.1.101.3.4.3.17-19).
       OIDS = {
@@ -72,8 +72,7 @@ module JWT
       end
 
       # Decode the base64 body of a `PRIVATE KEY` PEM into a mutable
-      # String the caller wipes. (pqc_asn1's PEM.decode returns a frozen
-      # String, which cannot be wiped.)
+      # String the caller wipes.
       def decode_pem(pem)
         body = pem_body(pem.b)
         raise KeyError, "Invalid private key PEM: no complete PRIVATE KEY block" unless body
@@ -226,11 +225,13 @@ module JWT
       # minimally encoded lengths up to 0xFFFF, which covers every ML-DSA
       # document. It never slices the buffer; {#copy} copies a window out.
       class Reader
-        def initialize(bytes, from = 0, to = bytes.bytesize)
+        # `context` names the document in error messages.
+        def initialize(bytes, from = 0, to = bytes.bytesize, context: "PKCS#8")
           @bytes = bytes
           @from = from
           @to = to
           @pos = from
+          @context = context
         end
 
         def size
@@ -257,36 +258,36 @@ module JWT
         # Read one element with the given tag and return a Reader over its
         # contents.
         def read(tag)
-          raise KeyError, "Malformed PKCS#8: expected tag 0x#{tag.to_s(16)}" unless peek == tag
+          raise KeyError, "Malformed #{@context}: expected tag 0x#{tag.to_s(16)}" unless peek == tag
 
           len, header = read_length(@pos + 1)
           start = @pos + 1 + header
-          raise KeyError, "Malformed PKCS#8: truncated" if start + len > @to
+          raise KeyError, "Malformed #{@context}: truncated" if start + len > @to
 
           @pos = start + len
-          Reader.new(@bytes, start, start + len)
+          Reader.new(@bytes, start, start + len, context: @context)
         end
 
         private
 
         def read_length(at)
-          raise KeyError, "Malformed PKCS#8: truncated" if at >= @to
+          raise KeyError, "Malformed #{@context}: truncated" if at >= @to
 
           first = @bytes.getbyte(at)
           return [first, 1] if first < 0x80
 
           count = first & 0x7F
-          raise KeyError, "Malformed PKCS#8: unsupported length" unless [1, 2].include?(count)
+          raise KeyError, "Malformed #{@context}: unsupported length" unless [1, 2].include?(count)
 
           [long_length(at + 1, count), 1 + count]
         end
 
         # A definite long-form length must use the fewest bytes (DER).
         def long_length(at, count)
-          raise KeyError, "Malformed PKCS#8: truncated" if at + count > @to
+          raise KeyError, "Malformed #{@context}: truncated" if at + count > @to
 
           len = count == 1 ? @bytes.getbyte(at) : (@bytes.getbyte(at) << 8) | @bytes.getbyte(at + 1)
-          raise KeyError, "Malformed PKCS#8: non-minimal length" if len < (count == 1 ? 0x80 : 0x100)
+          raise KeyError, "Malformed #{@context}: non-minimal length" if len < (count == 1 ? 0x80 : 0x100)
 
           len
         end
