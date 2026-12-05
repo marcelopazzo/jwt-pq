@@ -64,9 +64,10 @@ module JWT
       # ruby-jwt matches the token's `kid` against each member's `kid`
       # and takes the first match. A member without `kid` gets one from
       # ruby-jwt's `kid_generator` (`JWT.configuration.jwk`): an `AKP`
-      # member gets its RFC 7638 thumbprint under either generator, but
-      # a classical one gets ruby-jwt's default (`:key_digest`, not the
-      # thumbprint) unless you configure `:rfc7638_thumbprint`, so the
+      # member gets its RFC 7638 thumbprint under either generator, and
+      # so does an `OKP` member with jwt-eddsa, but an RSA or EC member
+      # gets ruby-jwt's default (`:key_digest`, not the thumbprint)
+      # unless you configure `:rfc7638_thumbprint`, so the
       # issuer's token `kid` may not match it. Publish a `kid` on every
       # member. The RFC 9278 URI form of a thumbprint is not matched.
       # If two members share a `kid`, only the first is ever tried, so a

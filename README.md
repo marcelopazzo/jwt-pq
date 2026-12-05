@@ -317,7 +317,7 @@ JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
 def verify(token)
   payload, = JWT.decode(token, nil, true, algorithms: %w[ML-DSA-65 EdDSA], jwks: JWKS)
   payload
-rescue JWT::PQ::Error => e
+rescue JWT::PQ::JWKSFetchError, JWT::PQ::KeyError => e
   # JWKS unreachable or malformed: fail as a verification error, not a 500.
   raise JWT::DecodeError, "could not load verification keys: #{e.message}"
 end
@@ -330,9 +330,12 @@ the signature with it.
 `JWT.decode` raises the loader's own errors as they are: when nothing
 usable is cached and the fetch fails, it raises
 `JWT::PQ::JWKSFetchError`, or `JWT::PQ::KeyError` for a malformed
-document, and neither is a `JWT::DecodeError`. Rescue `JWT::PQ::Error`
-(their common superclass) as above, or a JWKS outage becomes an error in
-your application rather than a rejected token.
+document, and neither is a `JWT::DecodeError`. Rescue those two as
+above, or a JWKS outage becomes an error in your application rather than
+a rejected token. Do not rescue `JWT::PQ::Error` here: it also covers
+`JWT::PQ::BackendError` (and `LiboqsError`), which means the ML-DSA
+backend cannot run on this host, and turning that into a rejected token
+would hide it behind 401s.
 
 The set holds every member of the document that ruby-jwt can use, not
 only the ML-DSA ones, so one JWKS can carry classical and ML-DSA keys
@@ -351,12 +354,18 @@ loader does not: a token whose `kid` is
 `urn:ietf:params:oauth:jwk-thumbprint:sha-256:…` only matches a member
 whose `kid` is that same URI. A member without `kid` gets one from
 ruby-jwt's `kid_generator`: the RFC 7638 thumbprint for an `AKP` member,
-but for a classical member ruby-jwt's default (`:key_digest`), which is
-not the thumbprint.
+and for an `OKP` member with jwt-eddsa, but for an RSA or EC member
+ruby-jwt's default (`:key_digest`), which is not the thumbprint.
 
 Load JWK extensions such as `jwt-eddsa` at boot. A member whose `kty`
 no loaded class supports is left out; if an extension is loaded later,
 the set is built again on the next decode and picks it up.
+
+Use one `strict:` mode per URL. The loader's lenient and `strict: true`
+modes keep separate cache entries, and a forced refresh updates only its
+own, while the rate limit is shared per URL. With `loader(url)` and
+`loader(url, strict: true)` in one process, a rotated key that one of
+them has picked up can take up to `cache_ttl` to reach the other.
 
 **Key rotation.** When a token's `kid` is not in the cached set, ruby-jwt
 asks the loader again with `invalidate: true`, and the loader revalidates

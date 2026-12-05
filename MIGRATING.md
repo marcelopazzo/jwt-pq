@@ -190,15 +190,18 @@ JWKS = JWT::PQ::JWKSet.loader("https://issuer.example/.well-known/jwks.json")
 def verify(token)
   payload, = JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: JWKS)
   payload
-rescue JWT::PQ::Error => e
+rescue JWT::PQ::JWKSFetchError, JWT::PQ::KeyError => e
   # JWKS unreachable or malformed: fail as a verification error, not a 500.
   raise JWT::DecodeError, "could not load verification keys: #{e.message}"
 end
 ```
 
-Keep the `rescue JWT::PQ::Error`: when the JWKS cannot be fetched,
-`JWT.decode` raises `JWT::PQ::JWKSFetchError` (or `JWT::PQ::KeyError`
-for a malformed document), which is not a `JWT::DecodeError`.
+Keep the `rescue`: when the JWKS cannot be fetched, `JWT.decode` raises
+`JWT::PQ::JWKSFetchError` (or `JWT::PQ::KeyError` for a malformed
+document), which is not a `JWT::DecodeError`. Rescue those two only, not
+`JWT::PQ::Error`, which also covers `JWT::PQ::BackendError`: a backend
+that cannot run on the host should surface as an error, not as rejected
+tokens.
 
 Unlike `pq_keys[kid]` above, the loader matches a token's `kid` against
 each member's `kid` exactly as written: a token whose `kid` is the RFC
