@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Precompiled gems for `x86_64-linux-gnu`, `aarch64-linux-gnu` (glibc 2.28 or later), `x86_64-linux-musl`, `aarch64-linux-musl` and `arm64-darwin` (macOS 11 or later), with the bundled liboqs already built: on those platforms RubyGems and Bundler install jwt-pq with no compiler, `make` or cmake, and without the `rake` dependency. The library is built from the same pinned, checksummed liboqs source in the release workflow, on GitHub-hosted runners, and each gem is published with a Sigstore attestation. Each one carries liboqs's license and the copyright notices of the code compiled into the library, in `lib/jwt/pq/vendor/licenses/liboqs/`; a source install writes them there too. Other platforms get the source gem, which builds liboqs as before. `gem install jwt-pq --platform ruby` or `force_ruby_platform: true` in a Gemfile installs from source (#86)
+- CI builds the precompiled gems, runs the suite against each library, checks that the glibc ones need nothing newer than glibc 2.28, and installs each one in images without build tools (the oldest and newest supported Ruby, AlmaLinux 8 for glibc 2.28, Alpine) and on macOS 15 (#86)
+
+### Changed
+
+- **Breaking:** on the platforms with a precompiled gem, the install options `JWT_PQ_USE_SYSTEM_LIBRARIES` and `JWT_PQ_BACKEND=openssl` (also set through `bundle config build.jwt-pq`) no longer take effect unless the source gem is installed, because a precompiled gem runs no build step and always contains liboqs. An application that used a system liboqs through `JWT_PQ_USE_SYSTEM_LIBRARIES` loads the bundled liboqs after upgrading: to keep the system one, install the source gem (`gem install jwt-pq --platform ruby`, or `gem "jwt-pq", force_ruby_platform: true`) or set `OQS_LIB` at runtime. `JWT_PQ_BACKEND=openssl` at runtime still selects OpenSSL (#86)
+- The gem no longer ships the repository's root `Rakefile`, a development file that now loads build code the gem does not contain. The extension's `ext/jwt/pq/Rakefile` is unchanged (#86)
+- When the vendored liboqs exists but cannot be loaded, the `LiboqsError` names its path and the original error instead of saying the library was not found, and says how to install from source (`gem install jwt-pq --platform ruby`, or `force_ruby_platform: true` in a Gemfile) for a precompiled gem that does not fit the system (#86)
+
+### Fixed
+
+- Installing from source on RHEL, Fedora and related 64-bit distributions: cmake put the built liboqs in `vendor/lib64`, where jwt-pq does not look, so the install failed with "liboqs shared library not found after build". The build now sets the library directory (#86)
+
 ## [0.10.0] - 2026-12-05
 
 ### Changed

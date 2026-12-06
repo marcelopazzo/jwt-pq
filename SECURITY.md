@@ -46,7 +46,17 @@ When [liboqs](https://github.com/open-quantum-safe/liboqs/security/advisories) p
 2. The release will be cut within **7 days** of the liboqs advisory for high-severity issues, **30 days** for medium/low.
 3. The changelog entry and GitHub Release notes will link to the upstream advisory.
 
-Users running with a system liboqs (`JWT_PQ_USE_SYSTEM_LIBRARIES`) are responsible for upgrading the system liboqs themselves.
+Users running with a system liboqs (`JWT_PQ_USE_SYSTEM_LIBRARIES` with the source gem, or `OQS_LIB`) are responsible for upgrading the system liboqs themselves. On a platform with a precompiled gem, `JWT_PQ_USE_SYSTEM_LIBRARIES` has no effect unless the source gem is installed (see below): the precompiled gem loads the liboqs it contains.
+
+### Precompiled gems
+
+Besides the source gem, each release publishes gems for `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-linux-musl`, `aarch64-linux-musl` and `arm64-darwin` that contain a liboqs shared library already built. That library is built from the same pinned, checksummed source with the same build script, so a release that bumps `LIBOQS_VERSION` ships the fix in the precompiled gems too, and updating jwt-pq updates the library.
+
+The binaries are built in the release workflow (`.github/workflows/release.yml`, which runs `native-gems.yml`), on GitHub-hosted runners: the glibc gems in the `quay.io/pypa/manylinux_2_28` image, the musl gems in the official `ruby` Alpine image, the macOS gem on a macOS runner. The suite runs against each library before its gem is built. The same workflow run publishes every gem through RubyGems trusted publishing, with a Sigstore attestation for each: a platform gem that cannot be signed is not pushed, and the run ends by checking that RubyGems has an attestation for all six gems. The release workflow refuses a tag that does not match the gem's version.
+
+Each precompiled gem carries the license notices of the liboqs it contains in `lib/jwt/pq/vendor/licenses/liboqs/`: liboqs's `LICENSE.txt` and `README.md` (which lists the parts under other licenses), the Apache License text, and `NOTICE.txt`, the copyright and license headers of the source files the ML-DSA-only build compiles from.
+
+To build liboqs yourself instead, install the source gem: `gem install jwt-pq --platform ruby`, or `gem "jwt-pq", force_ruby_platform: true` in a Gemfile.
 
 ## Cryptographic notes
 

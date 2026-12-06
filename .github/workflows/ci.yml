@@ -125,6 +125,13 @@ jobs:
       - name: Check there is no cmake
         run: "! command -v cmake"
 
+      - name: Trust the workspace
+        run: |
+          # The container runs as root over a workspace the runner owns;
+          # without this, the gemspec's git ls-files lists nothing, and the
+          # specs that build the platform gems need that list.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Install dependencies
         run: bundle install --jobs 4
 
@@ -133,9 +140,6 @@ jobs:
 
       - name: Build the gem
         run: |
-          # The container runs as root over a workspace the runner owns;
-          # without this, the gemspec's git ls-files lists nothing.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           gem build jwt-pq.gemspec
           gem spec jwt-pq-*.gem files | grep -q "lib/jwt/pq/openssl_ml_dsa.rb"
 

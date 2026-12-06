@@ -1,0 +1,273 @@
+name: Native gems
+
+# Builds the precompiled platform gems (#86): jwt-pq with the liboqs
+# shared library inside, so that installing one builds nothing. Each gem
+# is built from the same pinned, checksummed liboqs source as the source
+# gem, tested with the full suite against that library, then installed
+# where nothing can be built. release.yml calls this workflow and
+# publishes the gems it uploads.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "ext/**"
+      - "lib/jwt/pq/liboqs.rb"
+      - "lib/jwt/pq/version.rb"
+      - "jwt-pq.gemspec"
+      - "Rakefile"
+      - "rakelib/**"
+      - "bin/**"
+      - ".github/workflows/native-gems.yml"
+      - ".github/workflows/release.yml"
+  schedule:
+    - cron: "0 0 * * 5"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # glibc: built in the manylinux_2_28 userland (AlmaLinux 8,
+          # glibc 2.28), so that the library runs on glibc 2.28 and later.
+          - platform: x86_64-linux-gnu
+            runner: ubuntu-24.04
+            libc: gnu
+            image: quay.io/pypa/manylinux_2_28_x86_64
+          - platform: aarch64-linux-gnu
+            runner: ubuntu-24.04-arm
+            libc: gnu
+            image: quay.io/pypa/manylinux_2_28_aarch64
+          # musl: built and tested inside the official Ruby Alpine image.
+          # JavaScript actions are unreliable in Alpine container jobs on
+          # arm64, so the image is run with docker instead.
+          - platform: x86_64-linux-musl
+            runner: ubuntu-24.04
+            libc: musl
+            image: ruby:3.4-alpine
+          - platform: aarch64-linux-musl
+            runner: ubuntu-24.04-arm
+            libc: musl
+            image: ruby:3.4-alpine
+          - platform: arm64-darwin
+            runner: macos-15
+            libc: darwin
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The library and the gem are built first, with nothing but Ruby's
+      # standard library, cmake and a C compiler. The development gems
+      # (Gemfile.lock is not tracked) are installed only afterwards, to
+      # run the suite, and the gem is checked to be unchanged before it
+      # is uploaded.
+
+      - name: Build liboqs in the manylinux_2_28 image
+        if: matrix.libc == 'gnu'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$IMAGE" bash -euxo pipefail -c '
+            dnf -y -q module enable ruby:3.3
+            dnf -y -q install ruby rubygems
+            ldd --version | sed -n 1p
+            ruby ext/jwt/pq/build.rb
+          '
+          sudo chown -R "$(id -u):$(id -g)" lib/jwt/pq/vendor
+
+      - name: Check the glibc floor (2.28)
+        if: matrix.libc == 'gnu'
+        run: |
+          lib=lib/jwt/pq/vendor/lib/liboqs.so
+          readelf -d "$lib" | grep NEEDED
+          max=$(objdump -T "$lib" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+          echo "highest GLIBC symbol version required: $max"
+          test -n "$max"
+          if [ "$(printf '%s\n' "$max" 2.28 | sort -V | tail -1)" != "2.28" ]; then
+            echo "liboqs requires GLIBC_$max, newer than 2.28"
+            exit 1
+          fi
+
+      - name: Build liboqs and the platform gem in Alpine
+        if: matrix.libc == 'musl'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e PLATFORM "$IMAGE" sh -euxc '
+            # linux-headers: liboqs reads the CPU features of aarch64
+            # from asm/hwcap.h.
+            apk add --no-cache build-base cmake git linux-headers
+            # The checkout belongs to the runner user, not root; without
+            # this, the gemspec git ls-files lists nothing.
+            git config --global --add safe.directory /src
+            ruby -e "puts Gem::Platform.local"
+            ruby ext/jwt/pq/build.rb
+            ruby -r ./rakelib/native_gem -e "NativeGem.check_host!(ENV.fetch(%q(PLATFORM))); puts NativeGem.build(ENV.fetch(%q(PLATFORM)))"
+          '
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        if: matrix.libc != 'musl'
+        with:
+          ruby-version: "3.4"
+
+      - name: Install build dependencies (macOS)
+        if: matrix.libc == 'darwin'
+        run: brew install cmake ninja
+
+      - name: Build liboqs for macOS 11 and later
+        if: matrix.libc == 'darwin'
+        env:
+          # cmake takes the minimum macOS version from this variable.
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: ruby ext/jwt/pq/build.rb
+
+      - name: Check the architecture and minimum macOS version
+        if: matrix.libc == 'darwin'
+        run: |
+          lib=$(readlink -f lib/jwt/pq/vendor/lib/liboqs.dylib)
+          otool -L "$lib"
+          archs=$(lipo -archs "$lib")
+          minos=$(otool -l "$lib" | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')
+          echo "architectures: $archs; minimum macOS: $minos"
+          test "$archs" = "arm64"
+          test "$minos" = "11.0"
+
+      - name: Build the platform gem
+        if: matrix.libc != 'musl'
+        run: |
+          ruby -r ./rakelib/native_gem -e 'NativeGem.check_host!(ENV.fetch("PLATFORM")); puts NativeGem.build(ENV.fetch("PLATFORM"))'
+
+      - name: Record checksums
+        run: |
+          case "$PLATFORM" in
+            *darwin) lib=$(readlink -f lib/jwt/pq/vendor/lib/liboqs.dylib) ;;
+            *) lib=$(readlink -f lib/jwt/pq/vendor/lib/liboqs.so) ;;
+          esac
+          gem=$(ls pkg/jwt-pq-*-"$PLATFORM".gem)
+          shasum -a 256 "$gem" > "$RUNNER_TEMP/gem.sha256"
+          {
+            echo "### $PLATFORM"
+            echo
+            echo '```'
+            shasum -a 256 "$lib" "$gem"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run tests against the library
+        if: matrix.libc != 'musl'
+        run: |
+          bundle install --jobs 4
+          bundle exec rspec
+
+      - name: Run tests against the library in Alpine
+        if: matrix.libc == 'musl'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$IMAGE" sh -euxc '
+            apk add --no-cache build-base git
+            git config --global --add safe.directory /src
+            bundle install --jobs 4
+            bundle exec rspec
+          '
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Check the gem is the one built before the tests
+        run: shasum -a 256 -c "$RUNNER_TEMP/gem.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gem-${{ matrix.platform }}
+          path: pkg/jwt-pq-*-${{ matrix.platform }}.gem
+          if-no-files-found: error
+
+  install-linux:
+    # Each gem is installed by path (a gem name would look for a local
+    # file first, then RubyGems) in an image with no compiler, make or
+    # cmake, and must load its own liboqs. almalinux:8 has the oldest
+    # glibc the gnu gems support (2.28).
+    name: Install ${{ matrix.arch }}-linux-${{ matrix.target.libc }} on ${{ matrix.target.image }}
+    needs: build
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        target:
+          - { libc: gnu, image: "almalinux:8" }
+          - { libc: gnu, image: "ruby:3.2-slim-bookworm" }
+          - { libc: gnu, image: "ruby:4.0-slim-trixie" }
+          - { libc: musl, image: "ruby:3.2-alpine3.16" }
+          - { libc: musl, image: "ruby:4.0-alpine3.24" }
+    env:
+      PLATFORM: ${{ matrix.arch }}-linux-${{ matrix.target.libc }}
+      IMAGE: ${{ matrix.target.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gem-${{ env.PLATFORM }}
+          path: pkg
+
+      - name: Install the gem where nothing can be built, and check it
+        run: |
+          docker run --rm -v "$PWD:/w:ro" -w /tmp -e PLATFORM "$IMAGE" sh -euxc '
+            if command -v dnf > /dev/null; then
+              dnf -y -q module enable ruby:3.3
+              dnf -y -q install ruby rubygems
+            fi
+            for tool in cc c++ gcc g++ clang make cmake; do
+              if command -v "$tool"; then echo "unexpected $tool"; exit 1; fi
+            done
+            ruby -v
+            ldd --version 2>&1 | head -1 || true
+            gem install --no-document /w/pkg/jwt-pq-*-"$PLATFORM".gem
+            ruby /w/bin/native_gem_check.rb
+          '
+
+  install-macos:
+    name: Install arm64-darwin on macos-15 (Ruby ${{ matrix.ruby }})
+    needs: build
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.2", "4.0"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gem-arm64-darwin
+          path: pkg
+
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+
+      - name: Shadow cmake with a command that fails
+        run: |
+          # The runner has Xcode's compilers and may have cmake; the gem
+          # must not try to use them.
+          mkdir -p "$RUNNER_TEMP/no-cmake"
+          printf '#!/bin/sh\necho "cmake must not run" >&2\nexit 1\n' > "$RUNNER_TEMP/no-cmake/cmake"
+          chmod +x "$RUNNER_TEMP/no-cmake/cmake"
+          echo "$RUNNER_TEMP/no-cmake" >> "$GITHUB_PATH"
+
+      - name: Install the gem and check it
+        run: |
+          test "$(command -v cmake)" = "$RUNNER_TEMP/no-cmake/cmake"
+          gem install --no-document pkg/jwt-pq-*-arm64-darwin.gem
+          cd "$RUNNER_TEMP" && ruby "$GITHUB_WORKSPACE/bin/native_gem_check.rb"

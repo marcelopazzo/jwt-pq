@@ -11,7 +11,8 @@ module JWT
     #
     # Library search order:
     #   1. OQS_LIB environment variable (explicit path)
-    #   2. Vendored liboqs (compiled during gem install)
+    #   2. Vendored liboqs (compiled during gem install, or shipped in a
+    #      precompiled platform gem)
     #   3. System-installed liboqs (via standard library search)
     module LibOQS
       extend FFI::Library
@@ -21,7 +22,7 @@ module JWT
 
       def self.lib_path
         # 1. Explicit path from environment
-        # 2. Vendored library (compiled during gem install)
+        # 2. Vendored library (compiled during gem install, or precompiled)
         # 3. System library
         explicit_lib_path || vendored_lib_path || "oqs"
       end
@@ -42,6 +43,13 @@ module JWT
         if (explicit = explicit_lib_path)
           "Could not load the liboqs library named by OQS_LIB (#{explicit}). " \
             "Check the path, or unset OQS_LIB to use the library bundled with jwt-pq. " \
+            "Original error: #{error.message}"
+        elsif (vendored = vendored_lib_path)
+          # A precompiled gem cannot be rebuilt in place: say how to leave it.
+          "Could not load the liboqs library bundled with jwt-pq (#{vendored}). " \
+            "With a precompiled jwt-pq gem this usually means the C library of this system is older than the gem supports, " \
+            "or the gem was installed for another platform: install jwt-pq from source instead (gem install jwt-pq --platform ruby, " \
+            "or gem \"jwt-pq\", force_ruby_platform: true in a Gemfile). Otherwise reinstall jwt-pq to rebuild the vendored library. " \
             "Original error: #{error.message}"
         else
           "liboqs not found. The vendored library may not have been compiled " \
