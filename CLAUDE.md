@@ -20,6 +20,13 @@ bundle exec rubocop
 bundle exec yard doc --no-output --fail-on-warning
 ```
 
+`.tool-versions` pins the development Ruby and CMake. With mise, run
+`mise install` once and prefix every command with `mise exec --`; a bare
+`bundle` or `ruby` may resolve to the system Ruby (2.6 on macOS), which
+cannot install the bundle. To run another supported Ruby, set
+`MISE_RUBY_VERSION` (for example `MISE_RUBY_VERSION=3.4.9`). Keep the Ruby
+in `.tool-versions` at the newest series in the `ci.yml` matrix.
+
 Run the suite on every variant a change can affect:
 
 | Variant | Command |
