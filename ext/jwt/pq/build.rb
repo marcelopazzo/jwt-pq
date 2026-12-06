@@ -208,6 +208,8 @@ def build_liboqs(source_dir)
     2
   end
 
+  # CMAKE_INSTALL_LIBDIR: cmake installs into lib64 on RHEL, Fedora and
+  # their relatives, where neither this script nor JWT::PQ::LibOQS looks.
   # Semicolons are cmake list separators (safe here — system() uses execvp, no shell)
   cmake_args = %W[
     -DBUILD_SHARED_LIBS=ON
@@ -216,6 +218,7 @@ def build_liboqs(source_dir)
     -DOQS_USE_OPENSSL=OFF
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_INSTALL_PREFIX=#{VENDOR_DIR}
+    -DCMAKE_INSTALL_LIBDIR=lib
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
   ]
 

@@ -27,7 +27,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 - Ruby >= 3.2
 - ruby-jwt >= 3.2 (the `jwt` gem, 3.x). Earlier 3.x releases are affected by [GHSA-c32j-vqhx-rx3x](https://github.com/advisories/GHSA-c32j-vqhx-rx3x), which has no patch release before 3.2.0
 - On x86_64 or aarch64 Linux with glibc 2.28 or later or with musl, and on Apple silicon Macs (macOS 11 or later): nothing else. RubyGems and Bundler install a [precompiled gem](#precompiled-gems) that already contains liboqs
-- Elsewhere, or when installing from source: a C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
+- Elsewhere, or when installing from source: a C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. On Alpine, aarch64 also needs `linux-headers`. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
 
 ## Installation
 

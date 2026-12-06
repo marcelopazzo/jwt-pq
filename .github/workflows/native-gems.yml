@@ -102,7 +102,9 @@ jobs:
         if: matrix.libc == 'musl'
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e PLATFORM "$IMAGE" sh -euxc '
-            apk add --no-cache build-base cmake git
+            # linux-headers: liboqs reads the CPU features of aarch64
+            # from asm/hwcap.h.
+            apk add --no-cache build-base cmake git linux-headers
             # The checkout belongs to the runner user, not root; without
             # this, the gemspec git ls-files lists nothing.
             git config --global --add safe.directory /src

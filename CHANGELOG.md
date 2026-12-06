@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The gem no longer ships the repository's root `Rakefile`, a development file that now loads build code the gem does not contain. The extension's `ext/jwt/pq/Rakefile` is unchanged (#86)
 - When the vendored liboqs exists but cannot be loaded, the `LiboqsError` names its path and the original error instead of saying the library was not found, and says how to install from source (`gem install jwt-pq --platform ruby`, or `force_ruby_platform: true` in a Gemfile) for a precompiled gem that does not fit the system (#86)
 
+### Fixed
+
+- Installing from source on RHEL, Fedora and related 64-bit distributions: cmake put the built liboqs in `vendor/lib64`, where jwt-pq does not look, so the install failed with "liboqs shared library not found after build". The build now sets the library directory (#86)
+
 ## [0.10.0] - 2026-12-05
 
 ### Changed
