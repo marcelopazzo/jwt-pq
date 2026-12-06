@@ -168,15 +168,17 @@ RSpec.describe NativeGem do
     let(:failure) { instance_double(Process::Status, success?: false) }
     let(:pushed) { [] }
     let(:signed) { [] }
+    let(:sign_calls) { [] }
     let(:push_results) { {} }
     let(:unsignable) { [] }
 
     before do
       described_class::PLATFORMS.each { |platform| build(platform, output_dir: pkg) }
       # Stands in for `gem exec sigstore-cli sign` and `gem push`.
-      allow(Open3).to receive(:capture2e) do |*command|
-        command.shift if command.first.is_a?(Hash)
+      allow(Open3).to receive(:capture2e) do |*command, **options|
+        environment = command.shift if command.first.is_a?(Hash)
         if command[0, 2] == %w[gem exec]
+          sign_calls << [environment, options]
           sign(command)
         else
           pushed << command
@@ -231,6 +233,12 @@ RSpec.describe NativeGem do
       expect(signed).to eq(described_class::PLATFORMS.map do |platform|
         ["gem", "exec", "sigstore-cli:0.2.3", "sign", gem_path(platform), "--bundle", "#{gem_path(platform)}.sigstore.json"]
       end)
+    end
+
+    it "runs the signer with only the unbundled environment" do
+      expect { described_class.push_all(version, dir: pkg) }.to output.to_stdout
+
+      expect(sign_calls).to all(match([a_hash_including("PATH"), { unsetenv_others: true }]))
     end
 
     it "does not push a gem it could not sign" do

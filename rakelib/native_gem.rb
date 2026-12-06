@@ -152,7 +152,9 @@ module NativeGem
   def attest(file)
     bundle = "#{file}.sigstore.json"
     env = defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h
-    output, status = Open3.capture2e(env, "gem", "exec", SIGSTORE_CLI, "sign", file, "--bundle", bundle)
+    # unsetenv_others: the hash would otherwise be merged into this
+    # process's environment, and the signer would inherit Bundler's RUBYOPT.
+    output, status = Open3.capture2e(env, "gem", "exec", SIGSTORE_CLI, "sign", file, "--bundle", bundle, unsetenv_others: true)
     puts output
     raise Error, "could not sign #{file} with Sigstore; nothing was pushed for it" unless status.success? && File.file?(bundle)
 
