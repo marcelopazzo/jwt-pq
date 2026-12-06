@@ -321,5 +321,17 @@ RSpec.describe JWT::PQ::LibOQS do
       expect(status).to be_success, out
       expect(out).to eq("true,false,true")
     end
+
+    it "fails the self-test when the function reports an error, even with the right keys" do
+      skip "not the bundled liboqs" unless described_class.bundled?
+
+      oqs = described_class
+      function = oqs.seed_keypair_function("ML-DSA-44")
+      failing = Module.new
+      failing.define_singleton_method(:keypair) { |pk, sk, seed| oqs.public_send(function, pk, sk, seed) && oqs::OQS_ERROR }
+
+      expect(JWT::PQ::SeedKeypairSelfTest.pass?(oqs, "ML-DSA-44", function)).to be true
+      expect(JWT::PQ::SeedKeypairSelfTest.pass?(failing, "ML-DSA-44", :keypair)).to be false
+    end
   end
 end

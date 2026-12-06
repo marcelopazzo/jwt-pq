@@ -259,6 +259,37 @@ RSpec.describe "RFC 9881 PKCS#8 private keys" do
       expect { JWT::PQ::Key.from_pem(pem_of(v3)) }.to raise_error(JWT::PQ::KeyError, /version/)
     end
 
+    it "rejects each malformed part of the document with its own KeyError" do
+      m = JWT::PQ::PKCS8
+      version = m.tlv(0x02, "\x00".b)
+      alg_id = m.tlv(0x30, m.tlv(0x06, m::OIDS.fetch("ML-DSA-44")))
+      expanded = m.tlv(0x04, m.tlv(0x04, key.private_key))
+      seed = "\x01".b * 32
+      doc = ->(*parts) { m.tlv(0x30, parts.join) }
+      {
+        doc.call(version, alg_id, expanded, m.tlv(0x82, "x")) => "Unexpected data in PKCS#8 document",
+        doc.call(version, m.tlv(0x30, m.tlv(0x06, m::OIDS.fetch("ML-DSA-44")) + "\x05\x00".b), expanded) =>
+          "ML-DSA AlgorithmIdentifier must not have parameters",
+        build_doc("ML-DSA-44", m.tlv(0x02, "\x01".b)) => "Unrecognized ML-DSA private key encoding in PKCS#8",
+        build_doc("ML-DSA-44", m.tlv(0x80, seed) + "\x00".b) => "Trailing data after ML-DSA private key",
+        build_doc("ML-DSA-44", m.tlv(0x30, m.tlv(0x04, seed) + m.tlv(0x04, key.private_key) + m.tlv(0x04, ""))) =>
+          "Trailing data in ML-DSA private key",
+        build_doc("ML-DSA-44", m.tlv(0x80, seed.byteslice(0, 31))) => "Invalid ML-DSA seed size in PKCS#8: 31",
+        build_doc("ML-DSA-44", m.tlv(0x04, "\x01".b * 200)) => "Invalid ML-DSA-44 private key size in PKCS#8: 200",
+        doc.call(version, alg_id, expanded, m.tlv(0x81, "\x01".b + key.public_key)) => "Invalid ML-DSA-44 public key in PKCS#8"
+      }.each do |der, message|
+        expect { m.parse(der) }.to raise_error(JWT::PQ::KeyError, message)
+      end
+    end
+
+    it "skips the optional attributes" do
+      m = JWT::PQ::PKCS8
+      der = m.tlv(0x30, m.tlv(0x02, "\x00".b) + m.tlv(0x30, m.tlv(0x06, m::OIDS.fetch("ML-DSA-44"))) +
+                        m.tlv(0x04, m.tlv(0x04, key.private_key)) + m.tlv(0xA0, m.tlv(0x30, "")))
+
+      expect(m.parse(der).expanded_key).to eq(key.private_key)
+    end
+
     it "reads a PEM with text before it, as OpenSSL writes with Bag Attributes" do
       pem = "Bag Attributes\n    localKeyID: 01\n#{seedless(key).private_to_pem}"
 

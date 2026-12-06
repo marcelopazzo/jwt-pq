@@ -127,6 +127,53 @@ RSpec.describe JWT::PQ::MlDsa do
     end
   end
 
+  # Failures reported by liboqs itself. OQS_SIG_new returns NULL for a
+  # parameter set the library was built without; signing fails once
+  # liboqs 0.16.0's cap on signing attempts is reached.
+  describe "when liboqs reports a failure" do
+    let(:ml_dsa) { described_class.new("ML-DSA-44") }
+    let(:lib) { JWT::PQ::LibOQS }
+
+    around do |example|
+      described_class.reset_handles!
+      example.run
+    ensure
+      described_class.reset_handles!
+    end
+
+    it "raises LiboqsError when liboqs cannot allocate the parameter set, freeing nothing" do
+      allow(lib).to receive(:OQS_SIG_new).and_return(FFI::Pointer::NULL)
+      allow(lib).to receive(:OQS_SIG_free)
+
+      expect { ml_dsa.keypair }.to raise_error(JWT::PQ::LiboqsError, "Failed to initialize ML-DSA-44")
+      expect { described_class.sign_handle("ML-DSA-44") }.to raise_error(JWT::PQ::LiboqsError, "Failed to initialize ML-DSA-44")
+      expect { described_class.verify_handle("ML-DSA-44") }.to raise_error(JWT::PQ::LiboqsError, "Failed to initialize ML-DSA-44")
+      expect(lib).not_to have_received(:OQS_SIG_free)
+    end
+
+    it "raises LiboqsError when key generation fails, and still frees the handle" do
+      allow(lib).to receive(:OQS_SIG_keypair).and_return(lib::OQS_ERROR)
+      allow(lib).to receive(:OQS_SIG_free).and_call_original
+
+      expect { ml_dsa.keypair }.to raise_error(JWT::PQ::LiboqsError, "Keypair generation failed for ML-DSA-44")
+      expect(lib).to have_received(:OQS_SIG_free).once
+    end
+
+    it "raises LiboqsError when key derivation from a seed fails", :seed_keygen do
+      allow(lib).to receive(lib.seed_keypair_function("ML-DSA-44")).and_return(lib::OQS_ERROR)
+
+      expect { ml_dsa.keypair_from_seed("\x01".b * 32) }
+        .to raise_error(JWT::PQ::LiboqsError, "Key derivation from seed failed for ML-DSA-44")
+    end
+
+    it "raises SignatureError when liboqs refuses to sign" do
+      _, sk = ml_dsa.keypair
+      allow(lib).to receive(:OQS_SIG_sign).and_return(lib::OQS_ERROR)
+
+      expect { ml_dsa.sign("message", sk) }.to raise_error(JWT::PQ::SignatureError, "Signing failed for ML-DSA-44")
+    end
+  end
+
   describe JWT::PQ::MlDsa::KeyHandle do
     describe ".finalizer_for (GC safety net)" do
       it "returns a proc that zeros the given FFI buffer when called" do

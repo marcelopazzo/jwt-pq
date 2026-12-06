@@ -261,7 +261,9 @@ module JWT
 
         def initialize(ml_dsa, public_key, private_key)
           @ml_dsa = ml_dsa
+          # simplecov:disable — defensive: Key, the only caller, always passes a public key (Key.check_sizes! requires one)
           @pk_buffer = FFI::MemoryPointer.new(:uint8, public_key.bytesize).put_bytes(0, public_key) if public_key
+          # simplecov:enable
           return unless private_key
 
           @sk_buffer = FFI::MemoryPointer.new(:uint8, private_key.bytesize).put_bytes(0, private_key)

@@ -51,6 +51,7 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: coverage/coverage.xml
+          flags: liboqs
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Run RuboCop
@@ -137,6 +138,19 @@ jobs:
 
       - name: Run tests on the OpenSSL backend
         run: bundle exec rspec
+
+      # lib/jwt/pq/openssl_ml_dsa.rb runs only here. Codecov merges this
+      # report with the liboqs job's. The action needs bash, git, curl and
+      # gpg, which the full (not slim) ruby:*-trixie images ship. SimpleCov
+      # writes file names relative to the workspace, so the container path
+      # needs no mapping.
+      - name: Upload coverage to Codecov
+        if: matrix.ruby == '4.0'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage/coverage.xml
+          flags: openssl
+          token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Build the gem
         run: |

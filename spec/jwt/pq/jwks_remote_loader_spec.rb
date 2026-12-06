@@ -91,6 +91,8 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
 
     it "rejects an unknown option at once" do
       expect { JWT::PQ::JWKSet.loader(url, cache_tll: 60) }.to raise_error(ArgumentError, /unknown keyword: :cache_tll/)
+      expect { JWT::PQ::JWKSet.loader(url, cache_tll: 60, timout: 5) }
+        .to raise_error(ArgumentError, "unknown keywords: :cache_tll, :timout")
     end
 
     it "rejects a bad fetch option at once" do
@@ -287,6 +289,23 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
 
       expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
       expect(decode(token(key), jwks).first).to eq("sub" => "user")
+    end
+
+    it "falls back as at expiry when the cached set expires during a forced refetch that fails" do
+      on_stale = []
+      jwks = JWT::PQ::JWKSet.loader(url, cache_ttl: 300, stale_if_error: 600, on_stale: ->(*args) { on_stale << args })
+      decode(token(key), jwks)
+      advance(290)
+      endpoint[:fail] = true
+      # The request outlasts what was left of the TTL.
+      allow(loader).to receive(:perform_request) do |_uri, etag, *, &block|
+        advance(20)
+        block.call(serve(etag))
+      end
+
+      expect { decode(token(rotated), jwks) }.to raise_error(JWT::DecodeError, /Could not find public key/)
+      expect(endpoint[:requests].size).to eq(2)
+      expect(on_stale.size).to eq(1)
     end
 
     it "raises KeyError for a JSON string holding a JWKS, from the loader and from fetch" do

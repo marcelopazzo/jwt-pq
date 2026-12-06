@@ -161,11 +161,13 @@ module JWT
           attach_function :OQS_version, [], :string
           SEED_KEYPAIR_LIBOQS_VERSIONS.include?(self.OQS_version)
         rescue FFI::NotFoundError
+          # simplecov:disable — reached only with a liboqs library that does not export OQS_version
           false
+          # simplecov:enable
         end
 
       @seed_keypair_available = SEED_KEYPAIR_FUNCTIONS.to_h do |algorithm, function|
-        next [algorithm, false] unless checked_version
+        next [algorithm, false] unless checked_version # simplecov:disable — needs another liboqs version; tested in a subprocess (liboqs_spec.rb)
 
         attach_function function, %i[pointer pointer pointer], :int
         [algorithm, SeedKeypairSelfTest.pass?(self, algorithm, function)]
@@ -173,7 +175,9 @@ module JWT
         # Not exported (FFI::NotFoundError, which is a LoadError), or the
         # self-test itself raised: leave the function unused rather than
         # fail to load the library.
+        # simplecov:disable — needs a liboqs that lacks the function or fails the self-test; tested in subprocesses (liboqs_spec.rb)
         [algorithm, false]
+        # simplecov:enable
       end.freeze
 
       # liboqs 0.16.0 and later sign ML-DSA with mldsa-native, which caps
@@ -201,7 +205,7 @@ module JWT
       # `algorithm`, or nil when it is not used: the loaded liboqs is not a
       # checked version, does not export it, or failed the self-test.
       def self.seed_keypair_function(algorithm)
-        SEED_KEYPAIR_FUNCTIONS[algorithm] if @seed_keypair_available[algorithm]
+        SEED_KEYPAIR_FUNCTIONS[algorithm] if @seed_keypair_available[algorithm] # simplecov:disable — nil needs a liboqs whose binding is unused; tested in subprocesses (liboqs_spec.rb)
       end
     end
   end

@@ -183,5 +183,15 @@ RSpec.describe "JWT::PQ::Key concurrency" do
     it "is exposed at the public module level" do
       expect(JWT::PQ).to respond_to(:reset_handles!)
     end
+
+    it "is what JWT::PQ.reset_handles! does", :liboqs do
+      JWT::PQ::MlDsa.sign_handle("ML-DSA-65")
+      JWT::PQ::MlDsa.verify_handle("ML-DSA-65")
+
+      JWT::PQ.reset_handles!
+
+      expect(JWT::PQ::MlDsa.instance_variable_get(:@sign_handles)).to be_empty
+      expect(JWT::PQ::MlDsa.instance_variable_get(:@verify_handles)).to be_empty
+    end
   end
 end
