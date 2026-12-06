@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0.rc1] - 2026-12-06
+
+Release candidate for 0.11.0: the first release published with precompiled platform gems. Install it with `gem install jwt-pq --pre` or `gem "jwt-pq", "0.11.0.rc1"`.
+
 ### Added
 
 - Precompiled gems for `x86_64-linux-gnu`, `aarch64-linux-gnu` (glibc 2.28 or later), `x86_64-linux-musl`, `aarch64-linux-musl` and `arm64-darwin` (macOS 11 or later), with the bundled liboqs already built: on those platforms RubyGems and Bundler install jwt-pq with no compiler, `make` or cmake, and without the `rake` dependency. The library is built from the same pinned, checksummed liboqs source in the release workflow, on GitHub-hosted runners, and each gem is published with a Sigstore attestation. Each one carries liboqs's license and the copyright notices of the code compiled into the library, in `lib/jwt/pq/vendor/licenses/liboqs/`; a source install writes them there too. Other platforms get the source gem, which builds liboqs as before. `gem install jwt-pq --platform ruby` or `force_ruby_platform: true` in a Gemfile installs from source (#86)
@@ -309,7 +313,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.11.0.rc1...HEAD
+[0.11.0.rc1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.10.0...v0.11.0.rc1
 [0.10.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.8.0...v0.8.1
