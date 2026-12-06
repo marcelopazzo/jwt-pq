@@ -749,3 +749,8 @@ See [CLAUDE.md](https://github.com/marcelopazzo/jwt-pq/blob/main/CLAUDE.md) for 
 ## License
 
 [MIT](LICENSE)
+
+That covers jwt-pq itself. The [precompiled gems](#precompiled-gems) also contain a built copy of
+[liboqs](https://github.com/open-quantum-safe/liboqs), which is under the MIT license, with parts under the
+Apache License 2.0, CC0 or other permissive terms. Its license and copyright notices are in the gem, in
+`lib/jwt/pq/vendor/licenses/liboqs/`.
