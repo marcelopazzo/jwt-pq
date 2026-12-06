@@ -236,9 +236,9 @@ jobs:
           '
 
   install-macos:
-    name: Install arm64-darwin on macos-14 (Ruby ${{ matrix.ruby }})
+    name: Install arm64-darwin on macos-15 (Ruby ${{ matrix.ruby }})
     needs: build
-    runs-on: macos-14
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
