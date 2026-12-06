@@ -224,7 +224,9 @@ module JWT
         # thumbprint and export cannot drift from a key already built.
         # `priv` is left as given: a frozen copy of it could not be wiped.
         def freeze_public_members(params)
+          # simplecov:disable — check_jwk_params! has already required kty, alg and pub to be Strings
           %i[kty alg pub].each { |m| params[m] = params[m].dup.freeze if params[m].is_a?(String) }
+          # simplecov:enable
           params
         end
 
@@ -284,7 +286,10 @@ module JWT
           members = { kty: KTY, alg: self[:alg], pub: self[:pub] }
           members[:priv] = self[:priv] if include_private
           key = JWT::PQ::JWK.import(members)
+          # simplecov:disable — defensive: signing_key builds only for a JWK with a priv member, and
+          # JWT::PQ::JWK.import returns a private key for any priv or raises
           raise ::JWT::JWKError, "AKP JWK has no private key" if include_private && !key.private?
+          # simplecov:enable
 
           key
         rescue JWT::PQ::BackendError

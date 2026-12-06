@@ -99,7 +99,7 @@ module JWT
         end
 
         def load!(name)
-          case name
+          case name # simplecov:disable — no else: callers pass a name from NAMES (validate_name!, requested_name)
           when :liboqs
             error = load_liboqs
             raise error.class, "#{error.message}#{openssl_hint}" if error
