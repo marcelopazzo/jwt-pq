@@ -732,6 +732,10 @@ See [SECURITY.md](SECURITY.md) for the supported-versions policy, vulnerability 
 
 ## Development
 
+`.tool-versions` pins a Ruby and CMake for development (the newest Ruby the CI matrix tests); the gem
+itself supports Ruby 3.2 and later. With [mise](https://mise.jdx.dev) or asdf, `mise install` (or
+`asdf install`) provides both; otherwise use any supported Ruby and CMake >= 3.15.
+
 ```bash
 bundle install            # install dependencies (does not build liboqs in a checkout)
 bundle exec rake compile  # build the vendored liboqs (needs cmake and a C compiler)
