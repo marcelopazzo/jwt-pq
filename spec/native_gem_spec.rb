@@ -96,6 +96,28 @@ RSpec.describe NativeGem do
     end
   end
 
+  describe "the files of a checkout" do
+    before { stub_const("NativeGem::ROOT", tmp) }
+
+    it "asks for rake compile when there is no vendored library" do
+      expect { described_class.vendored_library("x86_64-linux-gnu") }
+        .to raise_error(NativeGem::Error, /liboqs\.so not found; run `rake compile` first/)
+    end
+
+    it "resolves the vendored library, which cmake installs behind symlinks" do
+      lib_dir = File.join(tmp, described_class::VENDORED_LIB_DIR)
+      FileUtils.mkdir_p(lib_dir)
+      File.write(File.join(lib_dir, "liboqs.0.16.0.dylib"), "library")
+      File.symlink("liboqs.0.16.0.dylib", File.join(lib_dir, "liboqs.dylib"))
+
+      expect(described_class.vendored_library("arm64-darwin")).to eq(File.realpath(File.join(lib_dir, "liboqs.0.16.0.dylib")))
+    end
+
+    it "takes the license notices from the vendor directory" do
+      expect(described_class.vendored_licenses).to eq(File.join(tmp, "lib/jwt/pq/vendor/licenses/liboqs"))
+    end
+  end
+
   describe ".build" do
     it "packages the library as a regular file, with the gem's other files" do
       path = build("x86_64-linux-gnu")
@@ -262,6 +284,13 @@ RSpec.describe NativeGem do
       expect { described_class.push_all(version, dir: pkg) }.to output.to_stdout
 
       expect(sign_calls).to all(match([a_hash_including("PATH"), { unsetenv_others: true }]))
+    end
+
+    it "runs the signer with this process's environment when Bundler is not loaded" do
+      hide_const("Bundler")
+      expect { described_class.push_all(version, dir: pkg) }.to output.to_stdout
+
+      expect(sign_calls).to all(match([ENV.to_h, { unsetenv_others: true }]))
     end
 
     it "does not push a gem it could not sign" do
