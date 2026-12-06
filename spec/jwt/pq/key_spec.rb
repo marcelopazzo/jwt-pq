@@ -259,6 +259,12 @@ RSpec.describe JWT::PQ::Key do
       expect(captured.bytes.uniq).to eq([0])
       expect(key.seed.bytes.uniq).not_to eq([0])
     end
+
+    it "lets a failure of the random source through, not an error from wiping the seed", :seed_keygen do
+      allow(SecureRandom).to receive(:random_bytes).and_raise(NotImplementedError, "no entropy source")
+
+      expect { described_class.generate(:ml_dsa_44) }.to raise_error(NotImplementedError, "no entropy source")
+    end
   end
 
   describe ".seed_finalizer_for (GC safety net)" do
@@ -267,6 +273,12 @@ RSpec.describe JWT::PQ::Key do
       described_class.send(:seed_finalizer_for, seed).call
 
       expect(seed.bytes.uniq).to eq([0])
+    end
+
+    it "leaves a frozen String as it is instead of raising during garbage collection" do
+      seed = ("\x01".b * 32).freeze
+
+      expect { described_class.send(:seed_finalizer_for, seed).call }.not_to raise_error
     end
   end
 

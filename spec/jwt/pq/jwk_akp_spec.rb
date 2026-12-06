@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "openssl"
 
 # ML-DSA keys through ruby-jwt's own JWK API (issue #85).
 RSpec.describe JWT::PQ::JWK::AKP do
@@ -43,6 +44,13 @@ RSpec.describe JWT::PQ::JWK::AKP do
       %i[kty pub priv].each do |member|
         expect { JWT::JWK.new(key, { member => "x" }) }.to raise_error(JWT::JWKError, /Cannot override/)
       end
+    end
+
+    it "rejects a JWK of another key type, and anything that is not a key, a JWK or a Hash" do
+      ec = JWT::JWK.new(OpenSSL::PKey::EC.generate("prime256v1"))
+
+      expect { described_class.new(ec) }.to raise_error(JWT::JWKError, /Incorrect 'kty' value: "EC", expected AKP/)
+      expect { described_class.new("not a key") }.to raise_error(ArgumentError, /key must be a JWT::PQ::Key/)
     end
 
     it "refuses to change a key member afterwards" do
@@ -128,6 +136,13 @@ RSpec.describe JWT::PQ::JWK::AKP do
       token.sign!(key: key, algorithm: "ML-DSA-65")
       encoded = JWT::EncodedToken.new(token.jwt)
       expect { encoded.verify_signature!(algorithm: "ML-DSA-65", key: [bad, JWT::JWK.new(key)]) }.not_to raise_error
+    end
+
+    it "returns false, not an error, for a JWK of another key type" do
+      ec = JWT::JWK.new(OpenSSL::PKey::EC.generate("prime256v1"))
+
+      expect(JWT::PQ::Algorithms::MlDsa.new("ML-DSA-65").verify(data: "x", signature: "y", verification_key: ec))
+        .to be false
     end
 
     it "does not export an imported priv that does not belong to pub", :seed_keygen do
@@ -276,6 +291,7 @@ RSpec.describe JWT::PQ::JWK::AKP do
 
       expect { jwk.verify_key }.to raise_error(JWT::JWKError, /Invalid AKP JWK/)
       expect { JWT::JWK.import({ "kty" => "AKP", "alg" => "ML-DSA-65" }) }.to raise_error(JWT::JWKError, /pub/)
+      expect { JWT::JWK.import({ "kty" => "AKP", "pub" => "AAAA" }) }.to raise_error(JWT::JWKError, /Missing 'alg'/)
     end
 
     it "imports the RFC 9964 Appendix A.1 public JWKs with their published kid" do

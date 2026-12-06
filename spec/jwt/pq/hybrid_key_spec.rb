@@ -82,6 +82,17 @@ RSpec.describe JWT::PQ::HybridKey do
     end
   end
 
+  describe "#sign" do
+    it "raises KeyError, before signing with either half, when the Ed25519 half is verification-only" do
+      ml_key = JWT::PQ::Key.generate(:ml_dsa_44)
+      key = described_class.new(ed25519: Ed25519::SigningKey.generate.verify_key, ml_dsa: ml_key)
+      allow(ml_key).to receive(:sign).and_call_original
+
+      expect { key.sign("data") }.to raise_error(JWT::PQ::KeyError, /Ed25519 private key not available/)
+      expect(ml_key).not_to have_received(:sign)
+    end
+  end
+
   describe "#destroy!" do
     let(:key) { described_class.generate(:ml_dsa_44) }
 
@@ -149,6 +160,15 @@ RSpec.describe JWT::PQ::HybridKey do
 
       expect(strings.map { |s| [s].pack("p").unpack1("J") }).to eq(addresses)
       expect(strings.map { |s| s.bytes.uniq }).to eq([[0], [0]])
+    end
+
+    it "drops a frozen Ed25519 seed, which it cannot overwrite, without raising" do
+      ed_sk = Ed25519::SigningKey.new(Random.bytes(32).freeze)
+      hybrid = described_class.new(ed25519: ed_sk, ml_dsa: JWT::PQ::Key.generate(:ml_dsa_44))
+
+      expect(hybrid.destroy!).to be true
+      expect(hybrid.ed25519_signing_key).to be_nil
+      expect(ed_sk.keypair.bytes.uniq).to eq([0])
     end
   end
 

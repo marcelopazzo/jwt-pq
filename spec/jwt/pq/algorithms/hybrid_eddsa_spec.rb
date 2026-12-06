@@ -173,4 +173,15 @@ RSpec.describe JWT::PQ::Algorithms::HybridEdDsa do
       end.to raise_error(JWT::VerificationError)
     end
   end
+
+  describe "a backend failure during verification" do
+    it "reaches the caller as BackendError, not as a failed verification" do
+      key = JWT::PQ::HybridKey.generate(:ml_dsa_65)
+      token = JWT.encode({ "sub" => "1" }, key, "EdDSA+ML-DSA-65")
+      allow(key.ml_dsa_key).to receive(:verify).and_raise(JWT::PQ::BackendError, "No ML-DSA backend is available")
+
+      expect { JWT.decode(token, key, true, algorithms: ["EdDSA+ML-DSA-65"]) }
+        .to raise_error(JWT::PQ::BackendError, "No ML-DSA backend is available")
+    end
+  end
 end

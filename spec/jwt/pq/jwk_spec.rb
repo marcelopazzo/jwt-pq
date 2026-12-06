@@ -328,6 +328,15 @@ RSpec.describe JWT::PQ::JWK do
       expect(described_class.new(seedless).export).not_to have_key(:priv)
     end
 
+    it "says why a key has no seed when the backend cannot derive keys from one" do
+      seedless = JWT::PQ::Key.new(algorithm: "ML-DSA-65", public_key: key.public_key, private_key: key.private_key)
+      stub_backend(:seed_keypair_available?) { false }
+      reason = JWT::PQ::Backend.ml_dsa("ML-DSA-65").seed_keygen_unavailable_reason
+
+      expect { described_class.new(seedless).export(include_private: true) }
+        .to raise_error(JWT::PQ::KeyError, /no seed \(#{Regexp.escape(reason)}, so keys generated here have none\)/)
+    end
+
     context "with a pre-0.8.0 priv holding the expanded private key" do
       let(:legacy) do
         described_class.new(key).export.merge(priv: Base64.urlsafe_encode64(key.private_key, padding: false))

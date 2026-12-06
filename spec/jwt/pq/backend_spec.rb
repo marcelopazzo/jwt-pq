@@ -143,6 +143,35 @@ RSpec.describe JWT::PQ::Backend do
       expect(described_class.available?(nil)).to be false
       expect(described_class.available?("botan")).to be false
     end
+
+    it "is true for liboqs once it has loaded", :liboqs do
+      expect(described_class.available?(" LibOQS ")).to be true
+    end
+
+    it "remembers a liboqs load failure instead of loading the library again" do
+      loaded = described_class.instance_variable_defined?(:@liboqs_error)
+      saved = described_class.instance_variable_get(:@liboqs_error)
+      described_class.remove_instance_variable(:@liboqs_error) if loaded
+      allow(described_class).to receive(:require_relative).with("liboqs").and_raise(JWT::PQ::LiboqsError, "liboqs not found")
+
+      expect(Array.new(2) { described_class.available?(:liboqs) }).to eq([false, false])
+      expect(described_class).to have_received(:require_relative).once
+    ensure
+      described_class.remove_instance_variable(:@liboqs_error) if described_class.instance_variable_defined?(:@liboqs_error)
+      described_class.instance_variable_set(:@liboqs_error, saved) if loaded
+    end
+  end
+
+  describe ".ml_dsa" do
+    it "builds an instance of the active backend that reports the FIPS 204 sizes" do
+      JWT::PQ::MlDsa::ALGORITHMS.each do |alg, sizes|
+        ml_dsa = described_class.ml_dsa(alg)
+
+        expect(ml_dsa).to be_a(described_class.current)
+        expect([ml_dsa.public_key_size, ml_dsa.secret_key_size, ml_dsa.signature_size])
+          .to eq(sizes.values_at(:public_key, :secret_key, :signature))
+      end
+    end
   end
 
   describe ".use!" do
