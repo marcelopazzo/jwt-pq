@@ -16,7 +16,7 @@ require "tmpdir"
 #
 # Used by the gem:native and release:native_gems rake tasks. Not shipped
 # in the gem.
-module NativeGem
+module NativeGem # rubocop:disable Metrics/ModuleLength
   class Error < StandardError; end
 
   # The platforms a precompiled gem is published for, as RubyGems names
@@ -35,6 +35,11 @@ module NativeGem
   # Where JWT::PQ::LibOQS looks for the bundled library.
   VENDORED_LIB_DIR = "lib/jwt/pq/vendor/lib"
 
+  # The notices `rake compile` takes from the liboqs source (build.rb). A
+  # platform gem distributes the built library, so they go with it.
+  LICENSES_DIR = "lib/jwt/pq/vendor/licenses/liboqs"
+  LICENSE_FILES = %w[LICENSE.txt README.md Apache-2.0.txt NOTICE.txt].freeze
+
   REPUSH_MESSAGE = "Repushing of gem versions is not allowed"
 
   # The signer rubygems/release-gem uses for the source gem.
@@ -50,6 +55,11 @@ module NativeGem
   # The path of the bundled library inside the gem for that platform.
   def library_path(platform)
     File.join(VENDORED_LIB_DIR, library_name(platform))
+  end
+
+  # The paths of the liboqs license notices inside the gem.
+  def license_paths
+    LICENSE_FILES.map { |name| File.join(LICENSES_DIR, name) }
   end
 
   def check_platform!(platform)
@@ -73,13 +83,13 @@ module NativeGem
 
   # The gemspec of the platform gem: the source gem's, without the
   # extension (nothing is built at install), without what only the
-  # extension needs, and with the library.
+  # extension needs, and with the library and its license notices.
   def spec_for(platform)
     check_platform!(platform)
     spec = Gem::Specification.load(GEMSPEC).dup
     spec.platform = Gem::Platform.new(platform)
     spec.extensions = []
-    spec.files = spec.files.reject { |file| file.start_with?("ext/") } + [library_path(platform)]
+    spec.files = spec.files.reject { |file| file.start_with?("ext/") } + [library_path(platform)] + license_paths
     spec.dependencies.reject! { |dependency| dependency.name == "rake" }
     spec.requirements = []
     spec.post_install_message = nil
@@ -95,13 +105,21 @@ module NativeGem
     File.realpath(path)
   end
 
+  # The directory of license notices `rake compile` wrote in this checkout.
+  def vendored_licenses
+    File.join(ROOT, LICENSES_DIR)
+  end
+
   # Builds the platform gem into output_dir and returns its path.
-  def build(platform, library: vendored_library(platform), output_dir: File.join(ROOT, "pkg"))
+  def build(platform, library: vendored_library(platform), licenses: vendored_licenses, output_dir: File.join(ROOT, "pkg"))
     spec = spec_for(platform)
     raise Error, "#{library} is not a file" unless File.file?(library)
 
+    missing = LICENSE_FILES.reject { |name| File.file?(File.join(licenses, name)) }
+    raise Error, "liboqs license notices missing in #{licenses}: #{missing.join(", ")}; run `rake compile`" unless missing.empty?
+
     Dir.mktmpdir("jwt-pq-native") do |stage|
-      stage_files(spec, platform, library, stage)
+      stage_files(spec, { library_path(platform) => library }.merge(license_sources(licenses)), stage)
       gem_file = Dir.chdir(stage) { Gem::Package.build(spec) }
       FileUtils.mkdir_p(output_dir)
       FileUtils.mv(File.join(stage, gem_file), output_dir)
@@ -109,9 +127,14 @@ module NativeGem
     end
   end
 
-  def stage_files(spec, platform, library, stage)
-    sources = spec.files.to_h { |file| [file, File.join(ROOT, file)] }
-    sources[library_path(platform)] = library
+  def license_sources(licenses)
+    LICENSE_FILES.to_h { |name| [File.join(LICENSES_DIR, name), File.join(licenses, name)] }
+  end
+  private_class_method :license_sources
+
+  # built: the files that come from the build instead of the checkout.
+  def stage_files(spec, built, stage)
+    sources = spec.files.to_h { |file| [file, File.join(ROOT, file)] }.merge(built)
     sources.each do |file, source|
       target = File.join(stage, file)
       FileUtils.mkdir_p(File.dirname(target))
@@ -126,7 +149,8 @@ module NativeGem
   end
 
   # Checks that a file is the platform gem it is named after: a release
-  # must not publish a gem of another version, or one without its library.
+  # must not publish a gem of another version, or one without its library
+  # or the license notices that have to go with it.
   def verify!(file, version, platform)
     raise Error, "#{file} not found: a release publishes every platform gem (#{PLATFORMS.join(", ")})" unless File.file?(file)
 
@@ -134,7 +158,9 @@ module NativeGem
     actual = [spec.name, spec.version.to_s, spec.platform.to_s]
     raise Error, "#{file} is #{actual.join(" ")}, not jwt-pq #{version} #{platform}" unless actual == ["jwt-pq", version, platform]
     raise Error, "#{file} has an extension to build" unless spec.extensions.empty?
-    raise Error, "#{file} has no #{library_path(platform)}" unless spec.files.include?(library_path(platform))
+
+    missing = [library_path(platform), *license_paths] - spec.files
+    raise Error, "#{file} lacks #{missing.join(", ")}" unless missing.empty?
   end
 
   # Pushes every platform gem of that version to RubyGems. All of them are

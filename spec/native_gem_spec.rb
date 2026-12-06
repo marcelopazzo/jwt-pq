@@ -27,10 +27,17 @@ RSpec.describe NativeGem do
     path
   end
 
-  def build(platform, library: fake_library, output_dir: File.join(tmp, "pkg"))
+  def fake_licenses(names = described_class::LICENSE_FILES)
+    dir = File.join(tmp, "licenses-#{names.size}")
+    FileUtils.mkdir_p(dir)
+    names.each { |name| File.write(File.join(dir, name), "notice: #{name}") }
+    dir
+  end
+
+  def build(platform, library: fake_library, licenses: fake_licenses, output_dir: File.join(tmp, "pkg"))
     # Gem::Package.build reports each gem it builds.
     Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) do
-      described_class.build(platform, library: library, output_dir: output_dir)
+      described_class.build(platform, library: library, licenses: licenses, output_dir: output_dir)
     end
   end
 
@@ -65,7 +72,7 @@ RSpec.describe NativeGem do
 
     it "keeps every other file of the source gem" do
       source = Gem::Specification.load(described_class::GEMSPEC)
-      expected = source.files.reject { |file| file.start_with?("ext/") } + ["lib/jwt/pq/vendor/lib/liboqs.so"]
+      expected = source.files.reject { |file| file.start_with?("ext/") } + ["lib/jwt/pq/vendor/lib/liboqs.so"] + described_class.license_paths
       expect(spec.files).to match_array(expected)
       expect(spec.files).to include("lib/jwt/pq.rb", "lib/jwt/pq/liboqs.rb", "LICENSE")
     end
@@ -117,6 +124,22 @@ RSpec.describe NativeGem do
       library = File.join(extracted, "lib/jwt/pq/vendor/lib/liboqs.dylib")
       expect(File.symlink?(library)).to be false
       expect(File.binread(library)).to eq("the real file")
+    end
+
+    it "packages the liboqs license notices next to the library" do
+      path = build("x86_64-linux-musl")
+
+      extracted = File.join(tmp, "extracted")
+      Gem::Package.new(path).extract_files(extracted)
+      described_class::LICENSE_FILES.each do |name|
+        expect(File.read(File.join(extracted, "lib/jwt/pq/vendor/licenses/liboqs", name))).to eq("notice: #{name}")
+      end
+    end
+
+    it "refuses to build without every license notice" do
+      expect do
+        build("x86_64-linux-gnu", licenses: fake_licenses(%w[LICENSE.txt README.md]))
+      end.to raise_error(NativeGem::Error, /license notices missing .*Apache-2\.0\.txt, NOTICE\.txt/)
     end
 
     it "refuses a library that does not exist" do
@@ -286,7 +309,14 @@ RSpec.describe NativeGem do
     it "pushes nothing when a gem lacks its library" do
       rewrite_spec("arm64-darwin") { |spec| spec.files -= [described_class.library_path("arm64-darwin")] }
 
-      expect { described_class.push_all(version, dir: pkg) }.to raise_error(NativeGem::Error, /has no .*liboqs\.dylib/)
+      expect { described_class.push_all(version, dir: pkg) }.to raise_error(NativeGem::Error, /lacks .*liboqs\.dylib/)
+      expect(pushed + signed).to be_empty
+    end
+
+    it "pushes nothing when a gem lacks the liboqs license notices" do
+      rewrite_spec("arm64-darwin") { |spec| spec.files -= [File.join(described_class::LICENSES_DIR, "NOTICE.txt")] }
+
+      expect { described_class.push_all(version, dir: pkg) }.to raise_error(NativeGem::Error, /lacks .*NOTICE\.txt/)
       expect(pushed + signed).to be_empty
     end
 

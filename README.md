@@ -62,7 +62,8 @@ compiler, `make` or CMake.
 The library is the same pinned liboqs as the source gem builds, from the same checksummed source and with
 the same build options. Those include liboqs's default `OQS_DIST_BUILD`, which selects CPU-specific code
 at runtime rather than at build time, so the library does not depend on the CPU it was built on. One
-library serves every supported Ruby version. Windows, Intel Macs, 32-bit ARM and other platforms get the
+library serves every supported Ruby version. The gem also carries liboqs's license notices, in
+`lib/jwt/pq/vendor/licenses/liboqs/`. Windows, Intel Macs, 32-bit ARM and other platforms get the
 source gem.
 
 Bundler installs the precompiled gem for the platforms listed under `PLATFORMS` in `Gemfile.lock`. A

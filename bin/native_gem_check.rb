@@ -30,6 +30,11 @@ check("liboqs loaded from the gem") do
 end
 pinned = File.read(File.expand_path("../ext/jwt/pq/build.rb", __dir__), encoding: "UTF-8")[/^LIBOQS_VERSION = "([^"]+)"/, 1]
 check("liboqs is the pinned version (#{pinned})") { JWT::PQ::LibOQS.OQS_version == pinned }
+check("liboqs license notices next to the library") do
+  %w[LICENSE.txt README.md Apache-2.0.txt NOTICE.txt].all? do |name|
+    File.size?(File.join(spec.gem_dir, "lib/jwt/pq/vendor/licenses/liboqs", name))
+  end
+end
 check("seeded key generation available") { JWT::PQ.seed_keygen_available? }
 
 load File.expand_path("smoke.rb", __dir__)

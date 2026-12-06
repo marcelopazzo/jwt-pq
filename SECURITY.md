@@ -54,6 +54,8 @@ Besides the source gem, each release publishes gems for `x86_64-linux-gnu`, `aar
 
 The binaries are built in the release workflow (`.github/workflows/release.yml`, which runs `native-gems.yml`), on GitHub-hosted runners: the glibc gems in the `quay.io/pypa/manylinux_2_28` image, the musl gems in the official `ruby` Alpine image, the macOS gem on a macOS runner. The suite runs against each library before its gem is built. The same workflow run publishes every gem through RubyGems trusted publishing, with a Sigstore attestation for each: a platform gem that cannot be signed is not pushed, and the run ends by checking that RubyGems has an attestation for all six gems. The release workflow refuses a tag that does not match the gem's version.
 
+Each precompiled gem carries the license notices of the liboqs it contains in `lib/jwt/pq/vendor/licenses/liboqs/`: liboqs's `LICENSE.txt` and `README.md` (which lists the parts under other licenses), the Apache License text, and `NOTICE.txt`, the copyright and license headers of the source files the ML-DSA-only build compiles from.
+
 To build liboqs yourself instead, install the source gem: `gem install jwt-pq --platform ruby`, or `gem "jwt-pq", force_ruby_platform: true` in a Gemfile.
 
 ## Cryptographic notes

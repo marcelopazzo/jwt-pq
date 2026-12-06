@@ -243,6 +243,63 @@ def build_liboqs(source_dir)
   end
 end
 
+# The directories of the liboqs source that the minimal ML-DSA build
+# compiles from; their license notices go with the library.
+NOTICE_SOURCE_DIRS = %w[src/common src/sig/ml_dsa].freeze
+LICENSES_DIR = File.join(VENDOR_DIR, "licenses", "liboqs")
+
+# The comment block a source file opens with, where liboqs and the code
+# it includes keep their copyright and license notices.
+def leading_comment(path)
+  lines = []
+  in_block = false
+  File.foreach(path, encoding: "UTF-8", invalid: :replace) do |line|
+    text = line.strip
+    unless in_block
+      break unless text.empty? || text.start_with?("/*", "//", "#")
+      break if text.match?(/\A#\s*(if|ifdef|ifndef|define|include|pragma)\b/)
+    end
+
+    lines << line.rstrip
+    in_block = true if text.start_with?("/*")
+    in_block = false if text.end_with?("*/")
+  end
+  lines.join("\n").strip
+end
+
+# A precompiled gem distributes the built library, so the notices the
+# licenses ask to keep with copies must be next to it: liboqs's own
+# license and its list of differently licensed parts, the Apache License
+# text, and every distinct copyright header of the files compiled.
+def install_license_notices(source_dir)
+  FileUtils.rm_rf(LICENSES_DIR)
+  FileUtils.mkdir_p(LICENSES_DIR)
+  FileUtils.cp(File.join(source_dir, "LICENSE.txt"), File.join(LICENSES_DIR, "LICENSE.txt"))
+  FileUtils.cp(File.join(source_dir, "README.md"), File.join(LICENSES_DIR, "README.md"))
+  apache = Dir.glob(File.join(source_dir, "src", "sig", "mayo", "*", "LICENSE")).min
+  FileUtils.cp(apache, File.join(LICENSES_DIR, "Apache-2.0.txt")) if apache
+
+  headers = Hash.new { |hash, key| hash[key] = [] }
+  NOTICE_SOURCE_DIRS.each do |dir|
+    Dir.glob(File.join(source_dir, dir, "**", "*")).sort.each do |path|
+      next unless File.file?(path)
+
+      header = leading_comment(path)
+      headers[header] << path.delete_prefix("#{source_dir}/") if header.match?(/copyright|license/i)
+    end
+  end
+
+  notice = +"liboqs #{LIBOQS_VERSION}, built by jwt-pq with only ML-DSA enabled.\n" \
+            "Source: #{LIBOQS_URL} (SHA-256 #{LIBOQS_SHA256})\n\n" \
+            "LICENSE.txt is the license of liboqs; README.md lists the parts under other\n" \
+            "licenses. Below are the copyright and license headers of the source files in\n" \
+            "#{NOTICE_SOURCE_DIRS.join(" and ")}, each followed by the files that carry it.\n"
+  headers.each do |header, files|
+    notice << "\n#{"-" * 72}\n#{header}\n\n#{files.map { |file| "  #{file}" }.join("\n")}\n"
+  end
+  File.write(File.join(LICENSES_DIR, "NOTICE.txt"), notice)
+end
+
 def find_vendored_library
   %w[dylib so].each do |ext|
     path = File.join(VENDOR_DIR, "lib", "liboqs.#{ext}")
@@ -274,6 +331,7 @@ Dir.mktmpdir("jwt-pq-build") do |tmp_dir|
   tarball = download_source(tmp_dir)
   source_dir = extract_tarball(tarball, tmp_dir)
   build_liboqs(source_dir)
+  install_license_notices(source_dir)
 end
 
 lib_path = find_vendored_library
