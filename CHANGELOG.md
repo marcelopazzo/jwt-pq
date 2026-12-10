@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled liboqs is now 0.17.0 (was 0.16.0), in the source gem and the precompiled gems. Its ML-DSA code and the internal function behind seeded key generation are unchanged in signature, and that binding now also accepts a system or `OQS_LIB` liboqs 0.17.0. The build still configures liboqs with `OQS_USE_OPENSSL=OFF` and only ML-DSA, so 0.17.0's breaking changes (no OpenSSL 1.1.1, Classic McEliece off by default, MQOM v3, round 3 UOV/MAYO/SNOVA) and its two security fixes (SNOVA, SLH-DSA) do not affect jwt-pq (#136)
+
 ## [0.11.0.rc1] - 2026-12-06
 
 Release candidate for 0.11.0: the first release published with precompiled platform gems. Install it with `gem install jwt-pq --pre` or `gem "jwt-pq", "0.11.0.rc1"`.

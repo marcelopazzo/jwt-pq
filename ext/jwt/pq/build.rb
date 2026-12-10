@@ -18,8 +18,8 @@ require "zlib"
 require "etc"
 require "tmpdir"
 
-LIBOQS_VERSION = "0.16.0"
-LIBOQS_SHA256 = "162d5b510518ee5f285f82fa1f16402a885176e818bf1b1a4c3c91c9a2f01eae"
+LIBOQS_VERSION = "0.17.0"
+LIBOQS_SHA256 = "1f80061524a1db057e18197492cb5dc7aeea6210d24050fb314e2c94c22e11e7"
 LIBOQS_URL = "https://github.com/open-quantum-safe/liboqs/archive/refs/tags/#{LIBOQS_VERSION}.tar.gz"
 
 PACKAGE_ROOT_DIR = File.expand_path("../../..", __dir__)

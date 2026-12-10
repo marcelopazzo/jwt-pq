@@ -214,7 +214,7 @@ RSpec.describe JWT::PQ::LibOQS do
     it "is bound for the pinned liboqs version" do
       skip "not the bundled liboqs" unless described_class.bundled?
 
-      expect(described_class.OQS_version).to eq("0.16.0")
+      expect(described_class.OQS_version).to eq("0.17.0")
       %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].each do |alg|
         expect(described_class.seed_keypair_function(alg)).to eq(:"PQCP_MLDSA_NATIVE_MLDSA#{alg[-2, 2]}_C_keypair_internal")
       end

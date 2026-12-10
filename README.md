@@ -166,12 +166,12 @@ and do not reuse the same 32 bytes as the seed of another key, for
 example an Ed25519 key: derive separate seeds for separate keys.
 
 Seeded key generation is not part of liboqs's public API, so jwt-pq
-binds an internal liboqs function, only for the liboqs version it
-bundles (0.16.0) and only after a known-answer self-test passes when
-the library loads. The bundled library qualifies when that self-test
-passes (it does on every platform CI covers); a system or `OQS_LIB`
-library qualifies if it is that version, exports the function and
-passes the self-test. The [OpenSSL backend](#backends) derives keys from
+binds an internal liboqs function, only for the liboqs versions it has
+been checked against (0.16.0 and 0.17.0, the one it bundles) and only
+after a known-answer self-test passes when the library loads. The
+bundled library qualifies when that self-test passes (it does on every
+platform CI covers); a system or `OQS_LIB` library qualifies if it is
+one of those versions, exports the function and passes the self-test. The [OpenSSL backend](#backends) derives keys from
 a seed through OpenSSL's documented API, unless OpenSSL is configured to
 refuse seed-only keys (its `ml-dsa.input_formats` option).
 
