@@ -125,7 +125,7 @@ module JWT
       # vectors. The binding is skipped for any other version: the
       # function is not public API, so another version may change its
       # signature without notice.
-      SEED_KEYPAIR_LIBOQS_VERSIONS = ["0.16.0"].freeze
+      SEED_KEYPAIR_LIBOQS_VERSIONS = ["0.16.0", "0.17.0"].freeze
 
       # Seeded key generation (FIPS 204 ML-DSA.KeyGen_internal).
       #
