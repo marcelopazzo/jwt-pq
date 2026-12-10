@@ -524,6 +524,38 @@ RSpec.describe JWT::PQ::CompositeKey do
       allow(key.instance_variable_get(:@ml_dsa_key)).to receive(:seed).and_return(nil)
       expect { key.private_key_bytes }.to raise_error(JWT::PQ::KeyError, /no seed/)
     end
+
+    # With the GC off, a temporary String that was not wiped is still there.
+    def strings_holding(secret, except:)
+      ObjectSpace.each_object(String).to_a
+                 .select { |string| string.b.include?(secret) }
+                 .reject { |string| except.any? { |own| own.equal?(string) } }
+    end
+
+    # The traditional private key inside the serialized composite one: the
+    # scalar of the ECPrivateKey, or the Ed25519 key.
+    { "ML-DSA-65-ES384" => [7, 48], "ML-DSA-44-Ed25519" => [0, 32] }.each do |alg, (offset, size)|
+      it "leaves the #{alg} traditional key in no String but the one it returns", :seed_keygen do
+        key = described_class.generate(alg)
+        GC.disable
+        bytes = key.private_key_bytes
+        secret = JWT::PQ::Composite.copy(bytes, JWT::PQ::MlDsa::SEED_SIZE + offset, size)
+        expect(strings_holding(secret, except: [bytes, secret]).size).to eq(0)
+      ensure
+        GC.enable
+      end
+
+      it "is read back without leaving the #{alg} traditional key in another String", :seed_keygen do
+        bytes = described_class.generate(alg).private_key_bytes
+        secret = JWT::PQ::Composite.copy(bytes, JWT::PQ::MlDsa::SEED_SIZE + offset, size)
+        GC.start
+        GC.disable
+        described_class.from_private_key(alg, bytes)
+        expect(strings_holding(secret, except: [bytes, secret]).size).to eq(0)
+      ensure
+        GC.enable
+      end
+    end
   end
 
   describe "#destroy!" do

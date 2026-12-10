@@ -45,7 +45,7 @@ module JWT
     #
     # @see https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/
     # @see https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/ Composite ML-DSA (RFC 10073)
-    class CompositeKey # rubocop:disable Metrics/ClassLength
+    class CompositeKey
       # The composite `alg` names.
       ALGORITHMS = Composite::ALGORITHMS.keys.freeze
 
@@ -111,15 +111,13 @@ module JWT
         spec = resolve(algorithm)
         check_private_key_size!(spec, private_key)
 
-        bytes = private_key.b
-        seed = bytes.byteslice(0, MlDsa::SEED_SIZE)
-        trad_bytes = bytes.byteslice(MlDsa::SEED_SIZE..)
+        seed = Composite.copy(private_key, 0, MlDsa::SEED_SIZE)
+        trad_bytes = Composite.copy(private_key, MlDsa::SEED_SIZE)
         traditional = Composite.traditional_class(spec).from_private_key(spec.traditional, trad_bytes)
         key = new(spec, Key.from_seed(spec.ml_dsa, seed), traditional)
         key.send(:check_public_key!, public_key) if public_key
         key
       ensure
-        Composite.wipe(bytes)
         Composite.wipe(seed)
         Composite.wipe(trad_bytes)
       end

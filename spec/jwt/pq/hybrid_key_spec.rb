@@ -40,6 +40,10 @@ RSpec.describe JWT::PQ::HybridKey do
       expect { described_class.generate(:ml_dsa_44) }.not_to output.to_stderr
     end
 
+    it "does not stop a subclass from being built" do
+      expect(Class.new(described_class).generate(:ml_dsa_44)).to be_a(described_class)
+    end
+
     it "still signs and verifies" do
       key = described_class.generate(:ml_dsa_44)
       token = JWT.encode({ "a" => 1 }, key, "EdDSA+ML-DSA-44")

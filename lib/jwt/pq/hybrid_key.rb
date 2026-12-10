@@ -55,7 +55,7 @@ module JWT
         require_eddsa_dependency!
         raise KeyError, "Expected JWT::PQ::Key, got #{ml_dsa.class}" unless ml_dsa.is_a?(Key)
 
-        self.class.send(:warn_deprecated)
+        HybridKey.send(:warn_deprecated)
 
         @ml_dsa_key = ml_dsa
         @op_mutex = Mutex.new

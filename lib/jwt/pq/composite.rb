@@ -70,6 +70,17 @@ module JWT
         string.bytesize.times { |i| string.setbyte(i, 0) }
       end
 
+      # A binary copy of `length` bytes of `bytes`, from `offset`, in a
+      # buffer of its own. `byteslice`, `dup` and `String#b` may instead
+      # leave the bytes in a frozen String that both Strings share: wiping
+      # either one then moves it to a new buffer, and the shared one keeps
+      # the secret where nothing can reach it.
+      def self.copy(bytes, offset = 0, length = bytes.bytesize - offset)
+        copy = "\x00".b * length
+        length.times { |i| copy.setbyte(i, bytes.getbyte(offset + i)) }
+        copy
+      end
+
       # The Ed25519 half of a composite key (RFC 8032 keys and
       # signatures), through Ruby's `openssl`, as for ECDSA: composite
       # keys need no gem beyond jwt-pq's own dependencies.
@@ -183,7 +194,7 @@ module JWT
             # simplecov:enable
           end
 
-          der.byteslice(prefix.bytesize, PUBLIC_KEY_SIZE)
+          Composite.copy(der, prefix.bytesize, PUBLIC_KEY_SIZE)
         end
       end
 
@@ -221,7 +232,8 @@ module JWT
 
           # The scalar must be in [1, n-1]; checked here, before OpenSSL
           # derives a public key from it.
-          d = OpenSSL::BN.new(bytes.byteslice(spec.private_prefix.bytesize, spec.bytes), 2)
+          scalar = Composite.copy(bytes, spec.private_prefix.bytesize, spec.bytes)
+          d = OpenSSL::BN.new(scalar, 2)
           raise KeyError, "Invalid #{curve.upcase} private key: out of range" if d.zero? || d >= OpenSSL::PKey::EC::Group.new(spec.name).order
 
           new(spec, OpenSSL::PKey.read(bytes))
@@ -229,6 +241,8 @@ module JWT
         rescue OpenSSL::PKey::PKeyError, ArgumentError => e
           raise KeyError, "Invalid #{curve.upcase} private key: #{e.message}"
           # simplecov:enable
+        ensure
+          Composite.wipe(scalar)
         end
 
         # Whether `bytes` is the curve's fixed bytes around a scalar (§3.2.2).
@@ -270,10 +284,14 @@ module JWT
 
         attr_reader :public_key
 
-        # A copy the caller owns and wipes.
+        # A copy the caller owns and wipes. Appended to one buffer of the
+        # final size, so that no intermediate string holds the scalar.
         def private_key
           d = @private.private_key.to_s(2)
-          (@curve.private_prefix + ("\x00".b * (@curve.bytes - d.bytesize)) + d + @curve.private_suffix).b
+          prefix = @curve.private_prefix
+          suffix = @curve.private_suffix
+          der = String.new(capacity: prefix.bytesize + @curve.bytes + suffix.bytesize, encoding: Encoding::BINARY)
+          der << prefix << ("\x00".b * (@curve.bytes - d.bytesize)) << d << suffix
         ensure
           Composite.wipe(d)
         end
