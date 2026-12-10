@@ -131,6 +131,16 @@ RSpec.describe JWT::PQ::CompositeKey do
       expect(key.verify("m", key.sign("m"))).to be(true)
     end
 
+    it "uses no raw key method of the openssl gem, which Ruby 3.2's gem lacks", :seed_keygen do
+      %i[new_raw_private_key new_raw_public_key].each do |method|
+        allow(OpenSSL::PKey).to receive(method).with("ED25519", anything).and_raise(NoMethodError)
+      end
+      jwk = JWT::PQ::JWK.new(described_class.generate("ML-DSA-44-Ed25519")).export(include_private: true)
+      key = JWT::PQ::JWK.import(jwk)
+      expect(key.verify("m", key.sign("m"))).to be(true)
+      expect(JWT::PQ::JWK.new(key).export(include_private: true)).to eq(jwk)
+    end
+
     it "raises BackendError when OpenSSL has no Ed25519" do
       allow(OpenSSL::PKey).to receive(:generate_key).and_call_original
       allow(OpenSSL::PKey).to receive(:generate_key).with("ED25519")
@@ -471,9 +481,9 @@ RSpec.describe JWT::PQ::CompositeKey do
 
       before do
         ed_jwk
-        allow(OpenSSL::PKey).to receive(:new_raw_public_key).and_call_original
-        allow(OpenSSL::PKey).to receive(:new_raw_public_key).with("ED25519", anything)
-                                                            .and_raise(OpenSSL::PKey::PKeyError, "unsupported")
+        allow(OpenSSL::PKey).to receive(:read).and_call_original
+        allow(OpenSSL::PKey).to receive(:read).with(a_string_starting_with(JWT::PQ::Composite::Ed25519Component::SPKI_PREFIX))
+                                              .and_raise(OpenSSL::PKey::PKeyError, "unsupported")
       end
 
       it "raises BackendError when an ML-DSA-44-Ed25519 JWK is imported" do

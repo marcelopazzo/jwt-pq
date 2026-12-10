@@ -74,6 +74,10 @@ module JWT
       # signatures), through Ruby's `openssl`, as for ECDSA: composite
       # keys need no gem beyond jwt-pq's own dependencies.
       #
+      # Keys go in and out as RFC 8410 DER (a fixed prefix and the 32 key
+      # bytes), which every `openssl` gem jwt-pq supports reads: the raw
+      # key methods need the 3.2 gem, and Ruby 3.2 ships 3.1.
+      #
       # CompositeKey, the only caller, has checked the size of the
       # serialized key, so key bytes arrive with the Ed25519 size, and
       # OpenSSL takes any 32 bytes as an Ed25519 key. An error from
@@ -86,18 +90,26 @@ module JWT
         PRIVATE_KEY_SIZE = 32
         SIGNATURE_SIZE = 64
 
+        # RFC 8410: SubjectPublicKeyInfo and PKCS#8 (version 1, no public
+        # key) for id-Ed25519, up to the key bytes.
+        SPKI_PREFIX = ["302a300506032b6570032100"].pack("H*").freeze
+        PKCS8_PREFIX = ["302e020100300506032b657004220420"].pack("H*").freeze
+
         def self.generate(_curve)
           new(with_openssl { OpenSSL::PKey.generate_key(NAME) }, private: true)
         end
 
         # @param bytes [String] the 32-byte Ed25519 private key (seed).
         def self.from_private_key(_curve, bytes)
-          new(with_openssl { OpenSSL::PKey.new_raw_private_key(NAME, bytes) }, private: true)
+          der = PKCS8_PREFIX + bytes
+          new(with_openssl { OpenSSL::PKey.read(der) }, private: true)
+        ensure
+          Composite.wipe(der)
         end
 
         # @param bytes [String] the 32-byte Ed25519 public key.
         def self.from_public_key(_curve, bytes)
-          new(with_openssl { OpenSSL::PKey.new_raw_public_key(NAME, bytes) }, private: false)
+          new(with_openssl { OpenSSL::PKey.read(SPKI_PREFIX + bytes) }, private: false)
         end
 
         def self.public_key_size(_curve)
@@ -110,7 +122,7 @@ module JWT
 
         def self.with_openssl
           yield
-        rescue OpenSSL::PKey::PKeyError => e
+        rescue OpenSSL::PKey::PKeyError, ArgumentError => e
           raise BackendError, "This Ruby's OpenSSL (#{OpenSSL::OPENSSL_LIBRARY_VERSION}) cannot be used for Ed25519, " \
                               "which ML-DSA-44-Ed25519 needs: #{e.message}"
         end
@@ -119,9 +131,9 @@ module JWT
         attr_reader :public_key
 
         def initialize(pkey, private:)
-          @public_key = pkey.raw_public_key.b.freeze
+          @public_key = key_bytes(pkey.public_to_der, SPKI_PREFIX).freeze
           # Verification never depends on the private part.
-          @public = OpenSSL::PKey.new_raw_public_key(NAME, @public_key)
+          @public = OpenSSL::PKey.read(SPKI_PREFIX + @public_key)
           @private = private ? pkey : nil
         end
 
@@ -131,7 +143,10 @@ module JWT
 
         # A copy the caller owns and wipes.
         def private_key
-          @private.raw_private_key
+          der = @private.private_to_der
+          key_bytes(der, PKCS8_PREFIX)
+        ensure
+          Composite.wipe(der)
         end
 
         def sign(message)
@@ -156,6 +171,19 @@ module JWT
         # freed (at GC); Ruby can only drop the reference.
         def destroy!
           @private = nil
+        end
+
+        private
+
+        # The 32 key bytes after `prefix` in what OpenSSL exported.
+        def key_bytes(der, prefix)
+          unless der.bytesize == prefix.bytesize + PUBLIC_KEY_SIZE && der.start_with?(prefix)
+            # simplecov:disable — defensive: OpenSSL writes Ed25519 keys in this one form
+            raise BackendError, "This Ruby's OpenSSL (#{OpenSSL::OPENSSL_LIBRARY_VERSION}) exported an Ed25519 key in an unexpected form"
+            # simplecov:enable
+          end
+
+          der.byteslice(prefix.bytesize, PUBLIC_KEY_SIZE)
         end
       end
 
