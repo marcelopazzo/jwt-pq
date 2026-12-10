@@ -6,8 +6,8 @@ jwt-pq is pre-1.0. Only the latest minor release receives security fixes.
 
 | Version | Supported |
 |---------|-----------|
-| 0.10.x  | Yes       |
-| < 0.10  | No        |
+| 0.11.x  | Yes       |
+| < 0.11  | No        |
 
 ## Reporting a vulnerability
 
