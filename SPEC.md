@@ -4,7 +4,7 @@ This document records which external specifications each jwt-pq release
 targets, what its current divergences are (if any), and the compatibility
 policy for specs that are still in flight.
 
-## Tracked specifications — jwt-pq 0.10.x
+## Tracked specifications — jwt-pq 0.11.x
 
 Last reviewed: **2026-12-05**.
 

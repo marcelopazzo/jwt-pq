@@ -3,6 +3,6 @@
 module JWT
   module PQ
     # Current gem version.
-    VERSION = "0.11.0.rc1"
+    VERSION = "0.11.0"
   end
 end
