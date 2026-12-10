@@ -27,8 +27,8 @@ module JWT
     # SPEC.md); a revision that changes the wire format ships as a
     # breaking change.
     #
-    # ECDSA uses Ruby's `openssl`. `ML-DSA-44-Ed25519` needs the `ed25519`
-    # gem.
+    # The traditional component (ECDSA or Ed25519) uses Ruby's `openssl`
+    # on both ML-DSA backends, so composite keys need no extra gem.
     #
     # The two component keys are generated together and are never
     # exposed: the draft forbids using them anywhere else, on their own
@@ -65,7 +65,8 @@ module JWT
       #   `"ML-DSA-65-ES256"` (or `:ml_dsa_65_es256`).
       # @return [CompositeKey] a full key pair.
       # @raise [UnsupportedAlgorithmError] if `algorithm` is not one of {ALGORITHMS}.
-      # @raise [MissingDependencyError] for `ML-DSA-44-Ed25519` without the `ed25519` gem.
+      # @raise [BackendError] if the ML-DSA backend cannot be used, or, for
+      #   `ML-DSA-44-Ed25519`, if Ruby's OpenSSL has no Ed25519.
       def self.generate(algorithm)
         spec = resolve(algorithm)
         traditional = Composite.traditional_class(spec).generate(spec.traditional)

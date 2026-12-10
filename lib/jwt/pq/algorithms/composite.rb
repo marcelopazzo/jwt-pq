@@ -37,7 +37,7 @@ module JWT
           return false unless key.algorithm == alg
 
           key.verify(data, signature)
-        rescue JWT::PQ::BackendError, JWT::PQ::MissingDependencyError
+        rescue JWT::PQ::BackendError
           # A host that cannot run the algorithm is not a bad signature.
           raise
         # simplecov:disable — defensive rescue; CompositeKey#verify returns a bool

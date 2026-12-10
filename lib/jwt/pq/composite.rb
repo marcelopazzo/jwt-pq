@@ -51,12 +51,6 @@ module JWT
         end
       end
 
-      # Whether this process can use the composite `name`: the Ed25519
-      # one needs the optional `ed25519` gem.
-      def self.usable?(name)
-        ALGORITHMS.fetch(name).traditional != :ed25519 || JWT::PQ.hybrid_available?
-      end
-
       # RFC 10073 message representative, with the empty application
       # context the draft requires:
       # `M' = Prefix || Label || len(ctx) || ctx || PH(M)`.
@@ -77,37 +71,33 @@ module JWT
       end
 
       # The Ed25519 half of a composite key (RFC 8032 keys and
-      # signatures), through the `ed25519` gem.
+      # signatures), through Ruby's `openssl`, as for ECDSA: composite
+      # keys need no gem beyond jwt-pq's own dependencies.
+      #
+      # CompositeKey, the only caller, has checked the size of the
+      # serialized key, so key bytes arrive with the Ed25519 size, and
+      # OpenSSL takes any 32 bytes as an Ed25519 key. An error from
+      # OpenSSL here therefore means it has no Ed25519 (a FIPS-only
+      # configuration, an old LibreSSL): a problem with the host, raised
+      # as BackendError, never reported as a bad key or signature.
       class Ed25519Component
+        NAME = "ED25519"
         PUBLIC_KEY_SIZE = 32
         PRIVATE_KEY_SIZE = 32
         SIGNATURE_SIZE = 64
 
-        def self.require_dependency!
-          require "ed25519"
-        rescue LoadError
-          raise MissingDependencyError,
-                "The 'ed25519' gem is required for ML-DSA-44-Ed25519. Add it to your Gemfile: gem 'ed25519'"
-        end
-
         def self.generate(_curve)
-          require_dependency!
-          new(::Ed25519::SigningKey.generate)
+          new(with_openssl { OpenSSL::PKey.generate_key(NAME) }, private: true)
         end
 
-        # CompositeKey, the only caller of these two, has checked the
-        # size of the serialized key, so `bytes` has the Ed25519 size.
-        #
         # @param bytes [String] the 32-byte Ed25519 private key (seed).
         def self.from_private_key(_curve, bytes)
-          require_dependency!
-          new(::Ed25519::SigningKey.new(bytes.b))
+          new(with_openssl { OpenSSL::PKey.new_raw_private_key(NAME, bytes) }, private: true)
         end
 
         # @param bytes [String] the 32-byte Ed25519 public key.
         def self.from_public_key(_curve, bytes)
-          require_dependency!
-          new(::Ed25519::VerifyKey.new(bytes.b))
+          new(with_openssl { OpenSSL::PKey.new_raw_public_key(NAME, bytes) }, private: false)
         end
 
         def self.public_key_size(_curve)
@@ -118,49 +108,54 @@ module JWT
           PRIVATE_KEY_SIZE
         end
 
-        def initialize(key)
-          if key.is_a?(::Ed25519::SigningKey)
-            @signing_key = key
-            @verify_key = key.verify_key
-          else
-            @verify_key = key
-          end
+        def self.with_openssl
+          yield
+        rescue OpenSSL::PKey::PKeyError => e
+          raise BackendError, "This Ruby's OpenSSL (#{OpenSSL::OPENSSL_LIBRARY_VERSION}) cannot be used for Ed25519, " \
+                              "which ML-DSA-44-Ed25519 needs: #{e.message}"
+        end
+        private_class_method :with_openssl
+
+        attr_reader :public_key
+
+        def initialize(pkey, private:)
+          @public_key = pkey.raw_public_key.b.freeze
+          # Verification never depends on the private part.
+          @public = OpenSSL::PKey.new_raw_public_key(NAME, @public_key)
+          @private = private ? pkey : nil
         end
 
         def private?
-          !@signing_key.nil?
-        end
-
-        def public_key
-          @verify_key.to_bytes.b
+          !@private.nil?
         end
 
         # A copy the caller owns and wipes.
         def private_key
-          (String.new(capacity: PRIVATE_KEY_SIZE) << @signing_key.to_bytes).force_encoding(Encoding::BINARY)
+          @private.raw_private_key
         end
 
         def sign(message)
-          @signing_key.sign(message)
+          @private.sign(nil, message)
+        # simplecov:disable — defensive: signing with a valid key does not fail
+        rescue OpenSSL::PKey::PKeyError => e
+          raise SignatureError, "Ed25519 signing failed: #{e.message}"
+          # simplecov:enable
         end
 
         def verify(message, signature)
           return false unless signature.bytesize == SIGNATURE_SIZE
 
-          @verify_key.verify(signature, message)
-          true
-        rescue ::Ed25519::VerifyError
+          @public.verify(nil, signature, message)
+        # simplecov:disable — defensive: OpenSSL returns false for a 64-byte signature that does not verify
+        rescue OpenSSL::PKey::PKeyError
           false
+          # simplecov:enable
         end
 
-        # The gem keeps the seed in two Strings (`to_bytes` and `keypair`,
-        # `seed || public key`) and hands both out by reference: zero both.
+        # The secret lives inside OpenSSL, which wipes it when the key is
+        # freed (at GC); Ruby can only drop the reference.
         def destroy!
-          return unless @signing_key
-
-          Composite.wipe(@signing_key.to_bytes)
-          Composite.wipe(@signing_key.keypair)
-          @signing_key = nil
+          @private = nil
         end
       end
 
@@ -196,11 +191,12 @@ module JWT
           spec = CURVES.fetch(curve)
           raise KeyError, "Invalid #{curve.upcase} ECPrivateKey: not the encoding the composite draft requires" unless fixed_form?(spec, bytes)
 
+          # The scalar must be in [1, n-1]; checked here, before OpenSSL
+          # derives a public key from it.
           d = OpenSSL::BN.new(bytes.byteslice(spec.private_prefix.bytesize, spec.bytes), 2)
-          pkey = OpenSSL::PKey.read(bytes)
-          raise KeyError, "Invalid #{curve.upcase} private key: out of range" if d.zero? || d >= pkey.group.order
+          raise KeyError, "Invalid #{curve.upcase} private key: out of range" if d.zero? || d >= OpenSSL::PKey::EC::Group.new(spec.name).order
 
-          new(spec, pkey)
+          new(spec, OpenSSL::PKey.read(bytes))
         # simplecov:disable — defensive: OpenSSL reads any scalar in this fixed form
         rescue OpenSSL::PKey::PKeyError, ArgumentError => e
           raise KeyError, "Invalid #{curve.upcase} private key: #{e.message}"
@@ -235,7 +231,6 @@ module JWT
 
         def initialize(curve, pkey)
           @curve = curve
-          @pkey = pkey
           @public_key = pkey.public_key.to_octet_string(:uncompressed).b.freeze
           @public = OpenSSL::PKey.read(curve.spki_prefix + @public_key)
           @private = pkey.private? ? pkey : nil
@@ -280,7 +275,6 @@ module JWT
         # freed (at GC); Ruby can only drop the reference.
         def destroy!
           @private = nil
-          @pkey = nil
         end
 
         private

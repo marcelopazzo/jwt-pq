@@ -35,7 +35,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 # Gemfile
 gem "jwt-pq"
 
-# For ML-DSA-44-Ed25519, and the deprecated EdDSA+ML-DSA-* mode (optional):
+# For the deprecated hybrid EdDSA+ML-DSA-* mode only (optional):
 gem "ed25519"
 ```
 
@@ -188,13 +188,15 @@ jwt-pq implements the algorithms of
 [`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/),
 revision 07, which uses the Composite ML-DSA construction of RFC 10073:
 
-| `alg` | ML-DSA | Traditional | Needs |
-|---|---|---|---|
-| `ML-DSA-44-ES256` | ML-DSA-44 | ECDSA P-256 | |
-| `ML-DSA-65-ES256` | ML-DSA-65 | ECDSA P-256 | |
-| `ML-DSA-65-ES384` | ML-DSA-65 | ECDSA P-384 | |
-| `ML-DSA-87-ES384` | ML-DSA-87 | ECDSA P-384 | |
-| `ML-DSA-44-Ed25519` | ML-DSA-44 | Ed25519 | the `ed25519` gem |
+| `alg` | ML-DSA | Traditional |
+|---|---|---|
+| `ML-DSA-44-ES256` | ML-DSA-44 | ECDSA P-256 |
+| `ML-DSA-65-ES256` | ML-DSA-65 | ECDSA P-256 |
+| `ML-DSA-65-ES384` | ML-DSA-65 | ECDSA P-384 |
+| `ML-DSA-87-ES384` | ML-DSA-87 | ECDSA P-384 |
+| `ML-DSA-44-Ed25519` | ML-DSA-44 | Ed25519 |
+
+No extra gem is needed: the traditional half uses Ruby's `openssl`.
 
 ```ruby
 require "jwt/pq"
@@ -659,7 +661,7 @@ Pin the algorithm on verification, as always: `algorithms: [key.algorithm]`.
 
 ### ECDSA and Ed25519 implementations
 
-ECDSA uses Ruby's `openssl` extension on both ML-DSA backends, with any OpenSSL that Ruby supports. Ed25519 uses the `ed25519` gem. The private ECDSA key lives inside OpenSSL, so `CompositeKey#destroy!` drops it and OpenSSL clears it when the object is garbage collected.
+ECDSA and Ed25519 both use Ruby's `openssl` extension, on both ML-DSA backends; the `ed25519` gem is not used. The traditional private key lives inside OpenSSL, so `CompositeKey#destroy!` drops it and OpenSSL clears it when the object is garbage collected. If Ruby's OpenSSL has no Ed25519, `ML-DSA-44-Ed25519` raises `JWT::PQ::BackendError`.
 
 ## Deprecated hybrid mode details
 
@@ -736,7 +738,7 @@ same on both: a key made on one works on the other.
 
   jwt-pq then builds nothing and needs no build tools, not even `make`. Other gems can still need a compiler:
   `ffi` on a platform it has no precompiled gem for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the
-  `ed25519` gem for `ML-DSA-44-Ed25519` and the deprecated hybrid mode.
+  `ed25519` gem for the deprecated hybrid mode.
 
 - **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12), on a platform without a precompiled gem: CMake is
   the only way.

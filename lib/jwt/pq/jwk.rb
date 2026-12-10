@@ -108,8 +108,6 @@ module JWT
       # @return [JWT::PQ::Key, JWT::PQ::CompositeKey] a key reconstructed
       #   from the JWK — with a private component iff the JWK carried a
       #   `priv` field.
-      # @raise [MissingDependencyError] for an `ML-DSA-44-Ed25519` JWK
-      #   without the `ed25519` gem.
       # @raise [KeyError] on missing/wrong `kty`, missing/unsupported `alg`,
       #   missing `pub`, wrong field types, invalid base64url in
       #   `pub`/`priv`, a `priv` of the wrong size, or a `pub` that does not
@@ -135,10 +133,7 @@ module JWT
 
       # Whether a JWK hash looks like something this gem can import:
       # a JSON object with `kty == "AKP"` and a supported ML-DSA or
-      # composite `alg`. `ML-DSA-44-Ed25519` counts only where the
-      # optional `ed25519` gem is installed: without it, such a member of
-      # a mixed JWKS is left out like any other key this process cannot
-      # use, and importing it directly raises {MissingDependencyError}.
+      # composite `alg`.
       #
       # Used by {JWT::PQ::JWKSet.import} to tolerate mixed JWKSes during
       # incremental PQ rollouts — a `/.well-known/jwks.json` carrying a
@@ -155,8 +150,7 @@ module JWT
         return false unless jwk_hash.is_a?(Hash)
 
         jwk = normalize_keys(jwk_hash)
-        alg = jwk["alg"]
-        jwk["kty"] == KTY && ALGORITHMS.include?(alg) && (!Composite::ALGORITHMS.key?(alg) || Composite.usable?(alg))
+        jwk["kty"] == KTY && ALGORITHMS.include?(jwk["alg"])
       end
 
       # Compute the JWK Thumbprint (RFC 7638) used as `kid`.

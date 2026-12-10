@@ -43,8 +43,7 @@ Gem::Specification.new do |spec|
     4.0 or later: Ruby 4.0 ships it; on Ruby 3.2 to 3.4 add
     gem "openssl", ">= 4.0" to your Gemfile. JWT::PQ.backend says which
     one is in use.
-    For ML-DSA-44-Ed25519 (and the deprecated EdDSA+ML-DSA-* mode), add
-    'ed25519' to your Gemfile.
+    For the deprecated hybrid EdDSA+ML-DSA mode, add 'ed25519' to your Gemfile.
   MSG
 
   spec.files = Dir.chdir(__dir__) do

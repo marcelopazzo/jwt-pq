@@ -43,12 +43,14 @@ module JWT
   # @see https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf FIPS 204 (ML-DSA)
   # @see https://datatracker.ietf.org/doc/rfc9964/ RFC 9964 (ML-DSA for JOSE and COSE)
   module PQ
-    # Whether the `ed25519` (or `jwt-eddsa`) gem is available.
+    # Whether the `ed25519` (or `jwt-eddsa`) gem is available for the
+    # deprecated hybrid mode.
     #
-    # `ML-DSA-44-Ed25519` and the deprecated `EdDSA+ML-DSA-*` algorithms
-    # require the `ed25519` gem at runtime; the ECDSA composites do not.
-    # This method probes for it without raising, so callers can decide
-    # whether to offer those algorithms.
+    # Hybrid `EdDSA+ML-DSA-*` algorithms ({HybridKey}) require the
+    # `ed25519` gem at runtime. This method probes for it without
+    # raising, so callers can decide whether to offer hybrid options. The
+    # composite algorithms ({CompositeKey}), `ML-DSA-44-Ed25519` included,
+    # do not need the gem.
     #
     # @return [Boolean] true when `ed25519` can be required, false otherwise.
     def self.hybrid_available?

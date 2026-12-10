@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "json"
-require "ed25519"
 
 RSpec.describe JWT::PQ::CompositeKey do
   # Appendix A of draft-ietf-jose-pq-composite-sigs-07, from the working
@@ -125,10 +124,19 @@ RSpec.describe JWT::PQ::CompositeKey do
       expect { described_class.generate(nil) }.to raise_error(JWT::PQ::UnsupportedAlgorithmError, /NilClass/)
     end
 
-    it "raises MissingDependencyError for ML-DSA-44-Ed25519 without the ed25519 gem" do
-      allow(JWT::PQ::Composite::Ed25519Component).to receive(:require).with("ed25519").and_raise(LoadError)
+    it "makes ML-DSA-44-Ed25519 keys without the ed25519 gem" do
+      hide_const("Ed25519")
+      allow(JWT::PQ).to receive(:hybrid_available?).and_raise("the ed25519 gem must not be consulted")
+      key = described_class.generate("ML-DSA-44-Ed25519")
+      expect(key.verify("m", key.sign("m"))).to be(true)
+    end
+
+    it "raises BackendError when OpenSSL has no Ed25519" do
+      allow(OpenSSL::PKey).to receive(:generate_key).and_call_original
+      allow(OpenSSL::PKey).to receive(:generate_key).with("ED25519")
+                                                    .and_raise(OpenSSL::PKey::PKeyError, "unsupported algorithm")
       expect { described_class.generate("ML-DSA-44-Ed25519") }
-        .to raise_error(JWT::PQ::MissingDependencyError, /gem 'ed25519'/)
+        .to raise_error(JWT::PQ::BackendError, /cannot be used for Ed25519.*unsupported algorithm/)
     end
 
     it "is not reachable through .new" do
@@ -382,6 +390,11 @@ RSpec.describe JWT::PQ::CompositeKey do
         expect { jwa.sign(data: "data", signing_key: nil) }.to raise_error(JWT::EncodeError, /Private key required/)
       end
 
+      it "is not verified by the ML-DSA algorithm of its parameter set" do
+        plain = JWT::JWA.resolve("ML-DSA-65")
+        expect(plain.verify(data: "data", signature: signature, verification_key: key)).to be(false)
+      end
+
       it "returns false for a HybridKey" do
         hybrid = JWT::PQ::HybridKey.generate(:ml_dsa_65)
         expect(jwa.verify(data: "data", signature: signature, verification_key: hybrid)).to be(false)
@@ -453,30 +466,23 @@ RSpec.describe JWT::PQ::CompositeKey do
       expect { JWT::PQ::JWK.import(exported) }.to raise_error(JWT::PQ::KeyError, /holds an ML-DSA seed/)
     end
 
-    context "without the ed25519 gem" do
+    context "when OpenSSL has no Ed25519" do
       let(:ed_jwk) { JWT::PQ::JWK.new(described_class.generate("ML-DSA-44-Ed25519")).export }
 
       before do
         ed_jwk
-        allow(JWT::PQ::Composite::Ed25519Component).to receive(:require).with("ed25519").and_raise(LoadError)
-        allow(JWT::PQ).to receive(:hybrid_available?).and_return(false)
+        allow(OpenSSL::PKey).to receive(:new_raw_public_key).and_call_original
+        allow(OpenSSL::PKey).to receive(:new_raw_public_key).with("ED25519", anything)
+                                                            .and_raise(OpenSSL::PKey::PKeyError, "unsupported")
       end
 
-      it "raises MissingDependencyError when an ML-DSA-44-Ed25519 JWK is imported" do
-        expect { JWT::PQ::JWK.import(ed_jwk) }.to raise_error(JWT::PQ::MissingDependencyError)
-        expect { JWT::PQ::JWKSet.import({ keys: [ed_jwk] }, strict: true) }.to raise_error(JWT::PQ::MissingDependencyError)
+      it "raises BackendError when an ML-DSA-44-Ed25519 JWK is imported" do
+        expect { JWT::PQ::JWK.import(ed_jwk) }.to raise_error(JWT::PQ::BackendError, /Ed25519/)
       end
 
-      it "leaves that member out of a mixed JWKS, and keeps the others" do
-        ecdsa = JWT::PQ::JWK.new(key).export
-        expect(JWT::PQ::JWK.recognized?(ed_jwk)).to be(false)
-        set = JWT::PQ::JWKSet.import({ keys: [ed_jwk, ecdsa] })
-        expect(set.keys.map(&:algorithm)).to eq(["ML-DSA-87-ES384"])
-      end
-
-      it "does not report the missing gem as a bad signature through ruby-jwt's JWK" do
+      it "does not report it as a bad signature through ruby-jwt's JWK" do
         jwk = JWT::JWK.import(ed_jwk)
-        expect { jwk.verify(data: "data", signature: "x" * 2500) }.to raise_error(JWT::PQ::MissingDependencyError)
+        expect { jwk.verify(data: "data", signature: "x" * 2500) }.to raise_error(JWT::PQ::BackendError, /Ed25519/)
       end
     end
 
