@@ -6,7 +6,7 @@ require "openssl"
 
 module JWT
   module PQ
-    # JWK (JSON Web Key) import/export for ML-DSA keys.
+    # JWK (JSON Web Key) import/export for ML-DSA and composite ML-DSA keys.
     #
     # Follows RFC 9964 for the `AKP` ("Algorithm Key Pair") key type:
     #
@@ -15,6 +15,11 @@ module JWT
     # - `pub`: base64url-encoded public key
     # - `priv`: base64url-encoded 32-byte seed (optional; RFC 9964 §4)
     # - `kid`: RFC 7638 thumbprint over the required members
+    #
+    # The composite algorithms of draft-ietf-jose-pq-composite-sigs
+    # ({CompositeKey}) use the same key type: `alg` is the composite name,
+    # `pub` the serialized composite public key, and `priv` the ML-DSA
+    # seed followed by the traditional private key.
     #
     # Key members must be base64url as RFC 7515 §2 defines it: the
     # URL-safe alphabet with no `=` padding. Anything else is rejected.
@@ -27,7 +32,7 @@ module JWT
     # @see https://www.rfc-editor.org/rfc/rfc7638 RFC 7638 (JWK Thumbprint)
     class JWK # rubocop:disable Metrics/ClassLength
       # Algorithm names accepted in the `alg` field.
-      ALGORITHMS = MlDsa::ALGORITHMS.keys.freeze
+      ALGORITHMS = (MlDsa::ALGORITHMS.keys + Composite::ALGORITHMS.keys).freeze
 
       # Value of the `kty` field for all ML-DSA JWKs.
       KTY = "AKP"
@@ -38,15 +43,15 @@ module JWT
       # Prefix of an RFC 9278 JWK Thumbprint URI for a SHA-256 thumbprint.
       THUMBPRINT_URI_PREFIX = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:"
 
-      # @return [JWT::PQ::Key] the wrapped key.
+      # @return [JWT::PQ::Key, JWT::PQ::CompositeKey] the wrapped key.
       attr_reader :key
 
-      # Wrap a {JWT::PQ::Key} for JWK operations.
+      # Wrap a key for JWK operations.
       #
-      # @param key [JWT::PQ::Key] the key to export or thumbprint.
-      # @raise [KeyError] if `key` is not a {JWT::PQ::Key}.
+      # @param key [JWT::PQ::Key, JWT::PQ::CompositeKey] the key to export or thumbprint.
+      # @raise [KeyError] if `key` is neither.
       def initialize(key)
-        raise KeyError, "Expected a JWT::PQ::Key, got #{key.class}" unless key.is_a?(JWT::PQ::Key)
+        raise KeyError, "Expected a JWT::PQ::Key or JWT::PQ::CompositeKey, got #{key.class}" unless key.is_a?(JWT::PQ::Key) || key.is_a?(JWT::PQ::CompositeKey)
 
         @key = key
       end
@@ -63,6 +68,9 @@ module JWT
       # be written as an RFC 9964 private JWK: exporting it with
       # `include_private: true` raises. Generate a new key, or keep that
       # key in PEM form.
+      #
+      # For a {CompositeKey}, `priv` is the serialized composite private
+      # key (the ML-DSA seed followed by the traditional private key).
       #
       # @param include_private [Boolean] include the `priv` field. Default: false.
       # @return [Hash{Symbol=>String}] a JWK with `:kty`, `:alg`, `:pub`,
@@ -94,8 +102,14 @@ module JWT
       # deprecation warning; the resulting key has no {Key#seed}.
       #
       # @param jwk_hash [Hash] a JWK object.
-      # @return [JWT::PQ::Key] a key reconstructed from the JWK — with a
-      #   private component iff the JWK carried a `priv` field.
+      # A composite `alg` gives a {CompositeKey}; its `priv` must hold the
+      # ML-DSA seed and the traditional private key, and `pub` must match.
+      #
+      # @return [JWT::PQ::Key, JWT::PQ::CompositeKey] a key reconstructed
+      #   from the JWK — with a private component iff the JWK carried a
+      #   `priv` field.
+      # @raise [MissingDependencyError] for an `ML-DSA-44-Ed25519` JWK
+      #   without the `ed25519` gem.
       # @raise [KeyError] on missing/wrong `kty`, missing/unsupported `alg`,
       #   missing `pub`, wrong field types, invalid base64url in
       #   `pub`/`priv`, a `priv` of the wrong size, or a `pub` that does not
@@ -113,18 +127,18 @@ module JWT
         raise KeyError, "'pub' must be a String, got #{jwk["pub"].class}" unless jwk["pub"].is_a?(String)
 
         pub_bytes = decode_field(jwk, "pub")
+        return composite_from_jwk(jwk, alg, pub_bytes) if Composite::ALGORITHMS.key?(alg)
+        return Key.new(algorithm: alg, public_key: pub_bytes) unless jwk.key?("priv")
 
-        if jwk.key?("priv")
-          raise KeyError, "'priv' must be a String, got #{jwk["priv"].class}" unless jwk["priv"].is_a?(String)
-
-          key_from_private(alg, pub_bytes, decode_field(jwk, "priv"))
-        else
-          Key.new(algorithm: alg, public_key: pub_bytes)
-        end
+        key_from_private(alg, pub_bytes, decode_private(jwk))
       end
 
       # Whether a JWK hash looks like something this gem can import:
-      # a JSON object with `kty == "AKP"` and a supported ML-DSA `alg`.
+      # a JSON object with `kty == "AKP"` and a supported ML-DSA or
+      # composite `alg`. `ML-DSA-44-Ed25519` counts only where the
+      # optional `ed25519` gem is installed: without it, such a member of
+      # a mixed JWKS is left out like any other key this process cannot
+      # use, and importing it directly raises {MissingDependencyError}.
       #
       # Used by {JWT::PQ::JWKSet.import} to tolerate mixed JWKSes during
       # incremental PQ rollouts — a `/.well-known/jwks.json` carrying a
@@ -141,7 +155,8 @@ module JWT
         return false unless jwk_hash.is_a?(Hash)
 
         jwk = normalize_keys(jwk_hash)
-        jwk["kty"] == KTY && ALGORITHMS.include?(jwk["alg"])
+        alg = jwk["alg"]
+        jwk["kty"] == KTY && ALGORITHMS.include?(alg) && (!Composite::ALGORITHMS.key?(alg) || Composite.usable?(alg))
       end
 
       # Compute the JWK Thumbprint (RFC 7638) used as `kid`.
@@ -225,6 +240,33 @@ module JWT
       private_class_method :decode_field
 
       # @api private
+      def self.decode_private(jwk)
+        raise KeyError, "'priv' must be a String, got #{jwk["priv"].class}" unless jwk["priv"].is_a?(String)
+
+        decode_field(jwk, "priv")
+      end
+      private_class_method :decode_private
+
+      # @api private
+      def self.composite_from_jwk(jwk, alg, pub_bytes)
+        return CompositeKey.from_public_key(alg, pub_bytes) unless jwk.key?("priv")
+
+        priv_bytes = decode_private(jwk)
+        ml_dsa = Backend.ml_dsa(Composite.fetch(alg).ml_dsa)
+        unless ml_dsa.seed_keypair_available?
+          raise KeyError, "Cannot import this #{alg} private JWK: its 'priv' holds an ML-DSA seed, and " \
+                          "#{ml_dsa.seed_keygen_unavailable_reason}"
+        end
+
+        CompositeKey.from_private_key(alg, priv_bytes, public_key: pub_bytes)
+      rescue KeyMismatchError
+        raise KeyMismatchError, "JWK 'pub' does not match the public key derived from 'priv'"
+      ensure
+        Composite.wipe(priv_bytes)
+      end
+      private_class_method :composite_from_jwk
+
+      # @api private
       def self.key_from_private(alg, pub_bytes, priv_bytes)
         case priv_bytes.bytesize
         when MlDsa::SEED_SIZE then key_from_seed(alg, pub_bytes, priv_bytes)
@@ -294,12 +336,21 @@ module JWT
       private
 
       def private_member
+        return composite_private_member if @key.is_a?(CompositeKey)
+
         seed = @key.seed
         raise KeyError, missing_seed_message unless seed
 
         base64url_encode(seed)
       ensure
         seed&.bytesize&.times { |i| seed.setbyte(i, 0) }
+      end
+
+      def composite_private_member
+        bytes = @key.private_key_bytes
+        base64url_encode(bytes)
+      ensure
+        Composite.wipe(bytes)
       end
 
       def missing_seed_message

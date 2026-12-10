@@ -30,6 +30,23 @@ RSpec.describe JWT::PQ::HybridKey do
     end
   end
 
+  describe "deprecation" do
+    after { described_class.instance_variable_set(:@deprecation_warned, true) }
+
+    it "warns once per process that EdDSA+ML-DSA-* is deprecated" do
+      described_class.instance_variable_set(:@deprecation_warned, false)
+      expect { described_class.generate(:ml_dsa_44) }
+        .to output(/EdDSA\+ML-DSA-\* hybrid format .* is deprecated.*CompositeKey/).to_stderr
+      expect { described_class.generate(:ml_dsa_44) }.not_to output.to_stderr
+    end
+
+    it "still signs and verifies" do
+      key = described_class.generate(:ml_dsa_44)
+      token = JWT.encode({ "a" => 1 }, key, "EdDSA+ML-DSA-44")
+      expect(JWT.decode(token, key, true, algorithms: ["EdDSA+ML-DSA-44"]).first).to eq("a" => 1)
+    end
+  end
+
   describe ".new" do
     let(:ed_key) { Ed25519::SigningKey.generate }
     let(:ml_key) { JWT::PQ::Key.generate(:ml_dsa_44) }

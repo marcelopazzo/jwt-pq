@@ -71,6 +71,16 @@ RSpec.describe JWT::PQ::JWKSet::RemoteLoader do
       expect(jwks.url).to eq(url)
     end
 
+    it "verifies composite ML-DSA tokens with a remote composite key, without its private members", :seed_keygen do
+      composite = JWT::PQ::CompositeKey.generate("ML-DSA-65-ES256")
+      publish(akp(key), JWT::PQ::JWK.new(composite).export(include_private: true).transform_keys(&:to_s))
+      jwks = JWT::PQ::JWKSet.loader(url)
+
+      payload, = JWT.decode(token(composite), nil, true, algorithms: ["ML-DSA-65-ES256"], jwks: jwks)
+      expect(payload).to eq("sub" => "user")
+      expect(JWT::PQ::JWKSet.fetch(url).find(composite.jwk_thumbprint)).not_to be_private
+    end
+
     it "makes no request until the first decode" do
       JWT::PQ::JWKSet.loader(url)
       expect(endpoint[:requests]).to be_empty

@@ -10,9 +10,9 @@ Gem::Specification.new do |spec|
 
   spec.summary = "Post-quantum JWT signatures (ML-DSA / FIPS 204) for Ruby"
   spec.description = "Adds ML-DSA-44, ML-DSA-65, and ML-DSA-87 post-quantum signature " \
-                     "algorithms to the ruby-jwt ecosystem, with optional hybrid " \
-                     "EdDSA + ML-DSA mode. Uses liboqs via FFI, or the ML-DSA in " \
-                     "OpenSSL 3.5+."
+                     "algorithms to the ruby-jwt ecosystem, with experimental PQ/T " \
+                     "hybrid signatures (composite ML-DSA with ECDSA or Ed25519). " \
+                     "Uses liboqs via FFI, or the ML-DSA in OpenSSL 3.5+."
   spec.homepage = "https://jwt-pq.marcelopazzo.com"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.2"
@@ -43,7 +43,8 @@ Gem::Specification.new do |spec|
     4.0 or later: Ruby 4.0 ships it; on Ruby 3.2 to 3.4 add
     gem "openssl", ">= 4.0" to your Gemfile. JWT::PQ.backend says which
     one is in use.
-    For hybrid EdDSA+ML-DSA mode, add 'ed25519' to your Gemfile.
+    For ML-DSA-44-Ed25519 (and the deprecated EdDSA+ML-DSA-* mode), add
+    'ed25519' to your Gemfile.
   MSG
 
   spec.files = Dir.chdir(__dir__) do

@@ -5,12 +5,12 @@
 [![Cross-interop](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml/badge.svg)](https://github.com/marcelopazzo/jwt-pq/actions/workflows/interop.yml)
 [![codecov](https://codecov.io/gh/marcelopazzo/jwt-pq/graph/badge.svg)](https://codecov.io/gh/marcelopazzo/jwt-pq)
 
-Post-quantum JWT signatures for Ruby. Adds **ML-DSA** (FIPS 204) support to the [ruby-jwt](https://github.com/jwt/ruby-jwt) ecosystem, with an optional **hybrid EdDSA + ML-DSA** mode.
+Post-quantum JWT signatures for Ruby. Adds **ML-DSA** (FIPS 204) support to the [ruby-jwt](https://github.com/jwt/ruby-jwt) ecosystem, with experimental **PQ/T hybrid** signatures (composite ML-DSA with ECDSA or Ed25519).
 
 ## Features
 
 - ML-DSA-44, ML-DSA-65, and ML-DSA-87 algorithms
-- Hybrid EdDSA + ML-DSA dual signatures
+- Experimental PQ/T hybrid signatures: the composite ML-DSA algorithms of `draft-ietf-jose-pq-composite-sigs` (`ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`)
 - Drop-in integration with `JWT.encode` / `JWT.decode`
 - PEM serialization: SPKI public keys and RFC 9881 PKCS#8 private keys, both interoperable with OpenSSL 3.5+
 - JWK export/import with RFC 7638 thumbprints and RFC 9278 thumbprint URIs
@@ -35,7 +35,7 @@ classical and ML-DSA tokens side by side until the old key is retired.
 # Gemfile
 gem "jwt-pq"
 
-# For hybrid EdDSA + ML-DSA mode (optional):
+# For ML-DSA-44-Ed25519, and the deprecated EdDSA+ML-DSA-* mode (optional):
 gem "ed25519"
 ```
 
@@ -180,7 +180,58 @@ parameter set). Without it, `Key.from_seed` raises
 `JWT::PQ::BackendError` (`LiboqsError` on liboqs), and `Key.generate`
 falls back to the backend's own key generation (with `Key#seed` nil).
 
-### Hybrid EdDSA + ML-DSA
+### PQ/T hybrid: composite ML-DSA (experimental)
+
+A composite signature is an ML-DSA signature and a traditional (ECDSA or
+Ed25519) signature under one `alg`; a token verifies only if both do.
+jwt-pq implements the algorithms of
+[`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/),
+revision 07, which uses the Composite ML-DSA construction of RFC 10073:
+
+| `alg` | ML-DSA | Traditional | Needs |
+|---|---|---|---|
+| `ML-DSA-44-ES256` | ML-DSA-44 | ECDSA P-256 | |
+| `ML-DSA-65-ES256` | ML-DSA-65 | ECDSA P-256 | |
+| `ML-DSA-65-ES384` | ML-DSA-65 | ECDSA P-384 | |
+| `ML-DSA-87-ES384` | ML-DSA-87 | ECDSA P-384 | |
+| `ML-DSA-44-Ed25519` | ML-DSA-44 | Ed25519 | the `ed25519` gem |
+
+```ruby
+require "jwt/pq"
+
+key = JWT::PQ::CompositeKey.generate("ML-DSA-65-ES256")
+
+token = JWT.encode({ sub: "1234" }, key, key.algorithm)
+
+# Verify: both the ML-DSA and the ECDSA signature must be valid
+decoded = JWT.decode(token, key, true, algorithms: ["ML-DSA-65-ES256"])
+```
+
+A composite key is an `AKP` JWK, like an ML-DSA key, so it works with
+`JWT::PQ::JWK`, `JWT::PQ::JWKSet`, `JWT::JWK` and the `jwks:` option:
+
+```ruby
+JWT::PQ::JWK.new(key).export
+# => { kty: "AKP", alg: "ML-DSA-65-ES256", pub: "...", kid: "..." }
+
+verifier = JWT::PQ::JWK.import(public_jwk)   # => JWT::PQ::CompositeKey
+```
+
+This is experimental: the draft is not an RFC yet, its `alg` names are
+not registered with IANA, and few libraries implement it. jwt-pq follows
+the draft's revisions, and a revision that changes the names or the
+bytes ships as a breaking change (see [SPEC.md](SPEC.md)). Use plain
+`ML-DSA-*` (RFC 9964) where you need a stable, standardized format. See
+[Composite ML-DSA details](#composite-ml-dsa-details) for the
+construction and the rules on key reuse.
+
+### Hybrid EdDSA + ML-DSA (deprecated)
+
+`EdDSA+ML-DSA-*` is jwt-pq's own format, which no other library
+implements. It is deprecated in favor of the composite algorithms above:
+existing tokens and keys keep working, building a `HybridKey` warns once
+per process, and the format will be removed in a later breaking release.
+See [MIGRATING.md](MIGRATING.md#from-eddsaml-dsa--to-composite-ml-dsa).
 
 Requires the `ed25519` gem. `jwt-eddsa` is not needed (it depends on
 `ed25519`, so an application that already has it is covered).
@@ -328,8 +379,10 @@ payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
 > and no signature decode successfully. Versions of this README up to
 > 0.6.1 showed that unsafe form; if you copied it, change it.
 >
-> For a `JWT::PQ::HybridKey`, the JWT algorithm is `key.hybrid_algorithm`
-> (`"EdDSA+ML-DSA-65"`); `key.algorithm` returns only the ML-DSA half.
+> For a `JWT::PQ::CompositeKey`, `key.algorithm` is the composite `alg`
+> (`"ML-DSA-65-ES256"`). For the deprecated `JWT::PQ::HybridKey`, the JWT
+> algorithm is `key.hybrid_algorithm` (`"EdDSA+ML-DSA-65"`);
+> `key.algorithm` returns only the ML-DSA half.
 
 Members are indexed by their RFC 7638 thumbprint (the same value
 `JWK#export` emits as `kid`). Remember to set the `kid` header when
@@ -588,11 +641,31 @@ trade-off between security level and these transport limits, not only
 CPU time. [MIGRATING.md](MIGRATING.md) has a short table of which
 parameter set to pick for which requirement.
 
-## Hybrid mode details
+## Composite ML-DSA details
 
-The hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
+The composite algorithms provide defense-in-depth: a forger has to break both ML-DSA and the traditional algorithm.
 
-The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: other JWT libraries do not implement it, so hybrid tokens verify only where the verifier supports this format (jwt-pq, or code written against [SPEC.md](SPEC.md)). The IETF's hybrid format is still a draft ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) and uses different `alg` names and a different construction, so treat hybrid mode as experimental. The existing `EdDSA+ML-DSA-*` format will not change; if the draft is published, its algorithms will be added under their own `alg` names and this mode will be deprecated. If you need interoperability today, use plain `ML-DSA-*`.
+The signature is `ML-DSA signature || traditional signature`. Neither component signs the JWS signing input directly. Both sign a message representative, `"CompositeAlgorithmSignatures2025" || label || 0x00 || PH(signing input)`, where the label names the composite algorithm (for example `COMPSIG-MLDSA65-ECDSA-P256-SHA512`) and `PH` is SHA-256 for `ML-DSA-44-ES256` and SHA-512 for the others. The ML-DSA component also uses the label as its FIPS 204 context string, so it does not verify as a plain `ML-DSA-*` signature. The ECDSA signature is a DER `Ecdsa-Sig-Value`, not the fixed-length `r || s` of `ES256`; jwt-pq rejects any encoding of it that is not strict DER.
+
+The JWK is `kty: "AKP"` with the composite `alg`. `pub` is the ML-DSA public key followed by the traditional one (an uncompressed EC point, or the 32-byte Ed25519 key). `priv` is the 32-byte ML-DSA seed followed by the traditional private key (an `ECPrivateKey` of one fixed form, or the 32-byte Ed25519 key); on import, `pub` must be the key that `priv` derives. A composite key has no PEM form in jwt-pq.
+
+Because `priv` holds the ML-DSA seed, exporting or importing a private composite JWK needs seeded key generation (`JWT::PQ.seed_keygen_available?`, true with the bundled liboqs and on OpenSSL by default). Signing and verifying do not.
+
+### Component keys are not reused
+
+The draft requires both component keys to be generated together and used nowhere else: not on their own, and not in another composite. `CompositeKey.generate` makes both, and a `CompositeKey` does not expose them. Do not build a composite JWK from an ECDSA, Ed25519 or ML-DSA key that is in use elsewhere: the traditional half of a composite signature is a valid `ES256`, `ES384` or `EdDSA` signature over the message representative under that key.
+
+Pin the algorithm on verification, as always: `algorithms: [key.algorithm]`.
+
+### ECDSA and Ed25519 implementations
+
+ECDSA uses Ruby's `openssl` extension on both ML-DSA backends, with any OpenSSL that Ruby supports. Ed25519 uses the `ed25519` gem. The private ECDSA key lives inside OpenSSL, so `CompositeKey#destroy!` drops it and OpenSSL clears it when the object is garbage collected.
+
+## Deprecated hybrid mode details
+
+The deprecated hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
+
+The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: other JWT libraries do not implement it, so hybrid tokens verify only where the verifier supports this format (jwt-pq, or code written against [SPEC.md](SPEC.md)). The IETF's hybrid format ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) uses different `alg` names and a different construction, and jwt-pq now implements it as `JWT::PQ::CompositeKey`. The `EdDSA+ML-DSA-*` format does not change while it is deprecated, so existing tokens keep verifying with their existing keys, and it will be removed in a later breaking release.
 
 ### Do not reuse the component keys
 
@@ -663,7 +736,7 @@ same on both: a key made on one works on the other.
 
   jwt-pq then builds nothing and needs no build tools, not even `make`. Other gems can still need a compiler:
   `ffi` on a platform it has no precompiled gem for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the
-  `ed25519` gem for hybrid mode.
+  `ed25519` gem for `ML-DSA-44-Ed25519` and the deprecated hybrid mode.
 
 - **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12), on a platform without a precompiled gem: CMake is
   the only way.
@@ -712,11 +785,11 @@ jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum sign
 
 Signatures, public keys, JWKs (public and private), and thumbprints conform to RFC 9964, and PEMs (public and private) to RFC 9881.
 
-See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the hybrid-mode convention, and the compatibility policy.
+See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the composite ML-DSA draft revision jwt-pq follows, the deprecated hybrid-mode convention, and the compatibility policy.
 
 ## Thread safety
 
-`JWT::PQ::Key` and `JWT::PQ::HybridKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (hybrid sign also covers the Ed25519 + ML-DSA compound atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`, `#jwk_thumbprint_uri`) do not take the mutex.
+`JWT::PQ::Key`, `JWT::PQ::CompositeKey` and `JWT::PQ::HybridKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (composite and hybrid sign also cover both component signatures atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`, `#jwk_thumbprint_uri`) do not take the mutex.
 
 The mutex cost is negligible against ML-DSA signing latency (~130–200 µs): single-threaded ML-DSA-65 throughput stays within run-to-run noise of the pre-mutex baseline (~7300 sigs/s on an i9-9880H). Under MRI the GVL already serializes signing within a single process; the mutex exists to guarantee atomicity against `destroy!`, not to extract parallelism.
 
@@ -724,7 +797,7 @@ The mutex cost is negligible against ML-DSA signing latency (~130–200 µs): si
 
 ## Algorithm registration
 
-`require "jwt/pq"` registers `ML-DSA-{44,65,87}` and `EdDSA+ML-DSA-{44,65,87}` with ruby-jwt via the **public** `JWT::JWA::SigningAlgorithm.register_algorithm` API — this is not a monkey-patch. The registration is idempotent and coexists with other custom algorithms (e.g. `jwt-eddsa`). Load order between `jwt` and `jwt/pq` does not matter.
+`require "jwt/pq"` registers `ML-DSA-{44,65,87}`, the five composite algorithms and the deprecated `EdDSA+ML-DSA-{44,65,87}` with ruby-jwt via the **public** `JWT::JWA::SigningAlgorithm.register_algorithm` API — this is not a monkey-patch. The registration is idempotent and coexists with other custom algorithms (e.g. `jwt-eddsa`). Load order between `jwt` and `jwt/pq` does not matter.
 
 ## Security
 

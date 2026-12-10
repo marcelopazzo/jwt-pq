@@ -123,7 +123,7 @@ RSpec.describe JWT::PQ::JWK do
       algs = JSON.parse(File.read(File.expand_path("../../fixtures/rfc9964_appendix_a1_jwks.json", __dir__)))
                  .fetch("keys").map { |jwk| jwk["alg"] }
 
-      expect(algs).to match_array(described_class::ALGORITHMS)
+      expect(algs).to match_array(JWT::PQ::MlDsa::ALGORITHMS.keys)
     end
 
     examples.each do |example|

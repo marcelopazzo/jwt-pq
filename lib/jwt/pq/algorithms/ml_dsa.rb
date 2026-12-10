@@ -29,7 +29,8 @@ module JWT
 
         def verify(data:, signature:, verification_key:)
           verification_key = unwrap_verification_key(verification_key)
-          return false if verification_key == :not_this_key
+          # A composite key is an AKP key too, but for another algorithm.
+          return false if verification_key == :not_this_key || verification_key.is_a?(JWT::PQ::CompositeKey)
 
           unless verification_key.is_a?(JWT::PQ::Key)
             raise_verify_error!(

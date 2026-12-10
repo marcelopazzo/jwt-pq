@@ -31,10 +31,10 @@ module JWT
     class JWKSet
       include Enumerable
 
-      # Build a set from zero or more {JWT::PQ::Key}s.
+      # Build a set from zero or more {JWT::PQ::Key}s and {JWT::PQ::CompositeKey}s.
       #
-      # @param keys [Array<JWT::PQ::Key>, JWT::PQ::Key, nil] initial members.
-      # @raise [KeyError] if any element is not a {JWT::PQ::Key}.
+      # @param keys [Array<JWT::PQ::Key, JWT::PQ::CompositeKey>, JWT::PQ::Key, JWT::PQ::CompositeKey, nil] initial members.
+      # @raise [KeyError] if any element is not a {JWT::PQ::Key} or {JWT::PQ::CompositeKey}.
       def initialize(keys = [])
         @keys = []
         @kid_index = {}
@@ -48,11 +48,11 @@ module JWT
       # is computed before any mutation, so a failure to derive the
       # `kid` leaves the set unchanged.
       #
-      # @param key [JWT::PQ::Key] the key to add.
+      # @param key [JWT::PQ::Key, JWT::PQ::CompositeKey] the key to add.
       # @return [JWKSet] self, for chaining.
-      # @raise [KeyError] if `key` is not a {JWT::PQ::Key}.
+      # @raise [KeyError] if `key` is not a {JWT::PQ::Key} or {JWT::PQ::CompositeKey}.
       def add(key)
-        raise KeyError, "Expected a JWT::PQ::Key, got #{key.class}" unless key.is_a?(JWT::PQ::Key)
+        raise KeyError, "Expected a JWT::PQ::Key or JWT::PQ::CompositeKey, got #{key.class}" unless key.is_a?(JWT::PQ::Key) || key.is_a?(JWT::PQ::CompositeKey)
 
         kid = key.jwk_thumbprint
         return self if @kid_index.key?(kid)
@@ -64,7 +64,7 @@ module JWT
 
       # Iterate over the keys in insertion order.
       #
-      # @yieldparam key [JWT::PQ::Key]
+      # @yieldparam key [JWT::PQ::Key, JWT::PQ::CompositeKey]
       # @return [Enumerator] when called without a block.
       def each(&)
         @keys.each(&)
@@ -88,7 +88,7 @@ module JWT
       # token whose `kid` is the URI resolves to the same key.
       #
       # @param kid [String] the thumbprint, or its RFC 9278 URI, to match.
-      # @return [JWT::PQ::Key, nil] the matching key, or nil if not in the set.
+      # @return [JWT::PQ::Key, JWT::PQ::CompositeKey, nil] the matching key, or nil if not in the set.
       def find(kid)
         key = @kid_index[kid]
         return key if key || !kid.is_a?(String)
@@ -97,7 +97,7 @@ module JWT
       end
       alias [] find
 
-      # @return [Array<JWT::PQ::Key>] a frozen snapshot of the keys in the set.
+      # @return [Array<JWT::PQ::Key, JWT::PQ::CompositeKey>] a frozen snapshot of the keys in the set.
       def keys
         @keys.dup.freeze
       end

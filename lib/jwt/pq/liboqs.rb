@@ -14,7 +14,7 @@ module JWT
     #   2. Vendored liboqs (compiled during gem install, or shipped in a
     #      precompiled platform gem)
     #   3. System-installed liboqs (via standard library search)
-    module LibOQS
+    module LibOQS # rubocop:disable Metrics/ModuleLength
       extend FFI::Library
 
       OQS_SUCCESS = 0
@@ -118,6 +118,36 @@ module JWT
         # simplecov:disable — reached only when the loaded library lacks the OQS_SIG API
         raise JWT::PQ::LiboqsError, missing_symbol_message(e)
         # simplecov:enable
+      end
+
+      # FIPS 204 context strings (OQS_SIG_sign_with_ctx_str and
+      # OQS_SIG_verify_with_ctx_str, liboqs 0.12.0 and later). Composite
+      # ML-DSA signs its ML-DSA component with the composite's label as
+      # the context. Bound when exported, so an older system or OQS_LIB
+      # library still loads for plain ML-DSA.
+      @context_strings =
+        begin
+          # OQS_STATUS OQS_SIG_sign_with_ctx_str(const OQS_SIG *sig, uint8_t *signature,
+          #   size_t *signature_len, const uint8_t *message, size_t message_len,
+          #   const uint8_t *ctx_str, size_t ctx_str_len, const uint8_t *secret_key)
+          attach_function :OQS_SIG_sign_with_ctx_str, %i[pointer pointer pointer
+                                                         pointer size_t pointer size_t pointer], :int
+
+          # OQS_STATUS OQS_SIG_verify_with_ctx_str(const OQS_SIG *sig, const uint8_t *message,
+          #   size_t message_len, const uint8_t *signature, size_t signature_len,
+          #   const uint8_t *ctx_str, size_t ctx_str_len, const uint8_t *public_key)
+          attach_function :OQS_SIG_verify_with_ctx_str, %i[pointer pointer size_t
+                                                           pointer size_t pointer size_t pointer], :int
+          true
+        rescue FFI::NotFoundError
+          # simplecov:disable — reached only with a liboqs older than 0.12.0
+          false
+          # simplecov:enable
+        end
+
+      # True when the loaded liboqs signs and verifies with a context string.
+      def self.context_strings?
+        @context_strings
       end
 
       # liboqs versions whose internal keypair function (see

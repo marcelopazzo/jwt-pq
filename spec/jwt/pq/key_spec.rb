@@ -471,4 +471,35 @@ RSpec.describe JWT::PQ::Key do
       expect(pub_only.instance_variable_get(:@handle)).not_to be_private
     end
   end
+
+  describe "FIPS 204 context strings" do
+    let(:key) { described_class.generate(:ml_dsa_44) }
+
+    it "verifies only with the context that signed" do
+      signature = key.sign_with_context("message", "ctx")
+      expect(key.verify_with_context("message", signature, "ctx")).to be(true)
+      expect(key.verify_with_context("message", signature, "other")).to be(false)
+      expect(key.verify("message", signature)).to be(false)
+    end
+
+    it "treats an empty context as plain ML-DSA" do
+      expect(key.verify_with_context("message", key.sign("message"), "")).to be(true)
+      expect(key.verify("message", key.sign_with_context("message", ""))).to be(true)
+    end
+
+    it "rejects a context longer than 255 bytes" do
+      expect { key.sign_with_context("message", "c" * 256) }.to raise_error(ArgumentError, /255 bytes/)
+      expect { key.verify_with_context("message", key.sign("message"), "c" * 256) }.to raise_error(ArgumentError, /255 bytes/)
+    end
+
+    it "takes a context of 255 bytes" do
+      context = "c" * 255
+      expect(key.verify_with_context("message", key.sign_with_context("message", context), context)).to be(true)
+    end
+
+    it "raises KeyError without a private key" do
+      public_only = described_class.from_public_key(:ml_dsa_44, key.public_key)
+      expect { public_only.sign_with_context("message", "ctx") }.to raise_error(JWT::PQ::KeyError)
+    end
+  end
 end

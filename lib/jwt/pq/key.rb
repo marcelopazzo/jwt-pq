@@ -209,6 +209,30 @@ module JWT
         end
       end
 
+      # Sign with a FIPS 204 context string. {#sign} uses the empty
+      # context, as RFC 9964 requires for ML-DSA JWS; composite ML-DSA
+      # signs its ML-DSA component with the composite's label instead.
+      #
+      # @api private
+      # @param data [String] message bytes to sign.
+      # @param context [String] context string, at most 255 bytes.
+      # @return [String] raw signature bytes.
+      def sign_with_context(data, context)
+        @op_mutex.synchronize do
+          @handle.sign(data, context)
+        end
+      end
+
+      # Verify a signature made with a FIPS 204 context string.
+      #
+      # @api private
+      # @return [Boolean]
+      def verify_with_context(data, signature, context)
+        @op_mutex.synchronize do
+          @handle.verify(data, signature, context)
+        end
+      end
+
       # @return [Boolean] true when this key has a private component and can sign.
       def private?
         !@private_key.nil?
