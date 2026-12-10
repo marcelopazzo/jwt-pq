@@ -132,7 +132,12 @@ RSpec.describe JWT::PQ::CompositeKey do
     end
 
     it "uses no raw key method of the openssl gem, which Ruby 3.2's gem lacks", :seed_keygen do
+      # Where the gem has no such method there is nothing to stub. The
+      # OpenSSL backend calls the same methods for its ML-DSA keys.
       %i[new_raw_private_key new_raw_public_key].each do |method|
+        next unless OpenSSL::PKey.respond_to?(method)
+
+        allow(OpenSSL::PKey).to receive(method).and_call_original
         allow(OpenSSL::PKey).to receive(method).with("ED25519", anything).and_raise(NoMethodError)
       end
       jwk = JWT::PQ::JWK.new(described_class.generate("ML-DSA-44-Ed25519")).export(include_private: true)
