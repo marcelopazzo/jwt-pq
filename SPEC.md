@@ -66,8 +66,11 @@ the key `priv` derives, and a private scalar outside `[1, n-1]`.
 How this is checked: the suite runs the five JOSE examples of the
 draft's Appendix A (`spec/fixtures/composite/`): the public key and
 thumbprint derived from each private JWK, the message representative,
-the signature, and the whole JWS. No other implementation of revision 07
-is exercised in the interop workflow yet.
+the signature, and the whole JWS. The interop workflow also exchanges
+whole tokens and private JWKs, in both directions and for all five
+algorithms, with [`jwx-go/compsig`](https://pkg.go.dev/github.com/jwx-go/compsig/v4),
+an independent Go implementation of revision 07 whose ML-DSA does not
+come from liboqs.
 
 Revisions of the draft have changed both the bytes and the list of
 algorithms (revision 04 moved ECDSA to DER encodings; revisions 06 and

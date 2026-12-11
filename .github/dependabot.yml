@@ -15,3 +15,9 @@ updates:
     directory: "/spec/interop"
     schedule:
       interval: "weekly"
+
+  # Go dependencies of the cross-interop workflow (jwx-go/compsig).
+  - package-ecosystem: "gomod"
+    directory: "/spec/interop/go"
+    schedule:
+      interval: "weekly"

@@ -163,3 +163,69 @@ jobs:
 
       - name: Ruby verifies tokens
         run: bundle exec ruby spec/interop/ruby_jwt_verify.rb interop_out
+
+  # Composite ML-DSA (draft-ietf-jose-pq-composite-sigs-07) against
+  # jwx-go/compsig, an independent Go implementation for lestrrat-go/jwx
+  # whose ML-DSA is filippo.io/mldsa, not liboqs.
+  ruby-composite-go-verify:
+    name: Ruby issues composite JWT → Go compsig verifies
+    runs-on: ubuntu-24.04
+    env:
+      # jwx v4 needs encoding/json/v2, an experiment on Go 1.26.
+      GOEXPERIMENT: jsonv2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Compile vendored liboqs
+        run: bundle exec rake compile
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: spec/interop/go/go.mod
+          cache: false
+
+      - name: Ruby issues tokens
+        run: bundle exec ruby spec/interop/ruby_composite_issue.rb interop_out
+
+      - name: Go verifies tokens
+        run: go run . verify ../../../interop_out
+        working-directory: spec/interop/go
+
+  go-composite-ruby-verify:
+    name: Go compsig issues composite JWT → Ruby verifies
+    runs-on: ubuntu-24.04
+    env:
+      GOEXPERIMENT: jsonv2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Compile vendored liboqs
+        run: bundle exec rake compile
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: spec/interop/go/go.mod
+          cache: false
+
+      - name: Go issues tokens
+        run: go run . issue ../../../interop_out
+        working-directory: spec/interop/go
+
+      - name: Ruby verifies tokens
+        run: bundle exec ruby spec/interop/ruby_composite_verify.rb interop_out
