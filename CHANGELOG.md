@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-11
+
 ### Added
 
 - Experimental PQ/T hybrid signatures: the composite ML-DSA algorithms of [`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) revision 07, `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384` and `ML-DSA-44-Ed25519`, through the new `JWT::PQ::CompositeKey` (`generate`, `from_public_key`, `from_private_key`). A composite key is an `AKP` JWK, so it works with `JWT::PQ::JWK`, `JWT::PQ::JWKSet` (including `fetch` and `loader`), `JWT::JWK` and ruby-jwt's `jwks:` option. The traditional half (ECDSA or Ed25519) uses Ruby's `openssl`, so no extra gem is needed. Checked against the JOSE examples of the draft's Appendix A. The draft is not an RFC and its `alg` names are not registered: a later jwt-pq release that moves to a newer revision may not verify tokens signed under this one (see SPEC.md) (#89)
@@ -19,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A JWKS member with `kty: "AKP"` and a composite `alg` is now imported as a `JWT::PQ::CompositeKey` by `JWT::PQ::JWKSet.import`, `JWKSet.fetch` and `JWKSet.loader`, where it was left out as unrecognized, and by `JWT::PQ::JWK.import`, where it was rejected as an unsupported algorithm. `JWT::PQ::JWK::ALGORITHMS` lists the composite names too (#89)
-- The README's performance tables are re-measured on one machine (Apple M4 Max, liboqs 0.17.0, OpenSSL 4.1.0) and now cover the composite algorithms; the table from an older Intel machine is gone. `bench/sign_throughput.rb` and `bench/verify_throughput.rb` take a composite name in `ALG` (#89).
+- The README's performance tables are re-measured on one machine (Apple M4 Max, liboqs 0.17.0, OpenSSL 4.1.0) and now cover the composite algorithms; the table from an older Intel machine is gone. `bench/sign_throughput.rb` and `bench/verify_throughput.rb` take a composite name in `ALG` (#89)
 
 ## [0.11.0] - 2026-12-10
 
@@ -335,7 +337,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.11.0.rc1...v0.11.0
 [0.11.0.rc1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.10.0...v0.11.0.rc1
 [0.10.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.9.0...v0.10.0
