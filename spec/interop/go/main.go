@@ -151,15 +151,16 @@ func tamper(token string) string {
 	return string(parts[0]) + "." + b64(forged) + "." + string(parts[2])
 }
 
-// True only if jws refused the token while verifying it. A token that
-// passes returns false; any other error ends the run, so a negative case
-// cannot pass for an unrelated reason.
+// True only if the token got as far as the signature check and failed
+// it (jws.VerificationError; jws.VerifyError also covers parsing and
+// setup). A token that passes returns false; any other error ends the
+// run, so a negative case cannot pass for an unrelated reason.
 func rejected(token string, alg jwa.SignatureAlgorithm, key jwk.Key) bool {
 	_, err := jws.Verify([]byte(token), jws.WithKey(alg, key))
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, jws.VerifyError()) {
+	if errors.Is(err, jws.VerificationError()) {
 		return true
 	}
 	fail("%s: unexpected error: %v", alg, err)
