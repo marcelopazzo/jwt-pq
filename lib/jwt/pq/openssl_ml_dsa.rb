@@ -225,22 +225,41 @@ module JWT
           !@private.nil?
         end
 
-        def sign(message)
+        # `context` is the FIPS 204 context string, or nil for the empty
+        # one; OpenSSL takes it as the `context-string` signature parameter.
+        def sign(message, context = nil)
           raise KeyError, "Private key not available — cannot sign" unless @private
 
-          @private.sign(nil, message)
+          context_given?(context) ? @private.sign(nil, message, context_options(context)) : @private.sign(nil, message)
         rescue OpenSSL::PKey::PKeyError => e
           raise SignatureError, "Signing failed for #{@algorithm}: #{e.message}"
         end
 
-        def verify(message, signature)
-          @public.verify(nil, signature, message)
+        def verify(message, signature, context = nil)
+          if context_given?(context)
+            @public.verify(nil, signature, message, context_options(context))
+          else
+            @public.verify(nil, signature, message)
+          end
         rescue OpenSSL::PKey::PKeyError
           false
         end
 
         def clear_private!
           @private = nil
+        end
+
+        private
+
+        # An empty context is plain ML-DSA (FIPS 204 Algorithm 2).
+        def context_given?(context)
+          !context.nil? && !context.empty?
+        end
+
+        def context_options(context)
+          raise ArgumentError, "ML-DSA context string longer than 255 bytes" if context.bytesize > 255
+
+          { "context-string" => context }
         end
       end
     end

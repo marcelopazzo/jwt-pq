@@ -14,6 +14,13 @@ module JWT
     # Requires the `ed25519` gem (or `jwt-eddsa`, which depends on it).
     # Use {JWT::PQ.hybrid_available?} to probe availability.
     #
+    # @deprecated `EdDSA+ML-DSA-*` is jwt-pq's own format, which no other
+    #   library implements. Use {CompositeKey}, which follows
+    #   draft-ietf-jose-pq-composite-sigs, for new tokens. Existing hybrid
+    #   tokens and keys keep working until the format is removed in a later
+    #   breaking release (see SPEC.md and MIGRATING.md). Building a
+    #   HybridKey warns once per process.
+    #
     # @example Generate a hybrid key and encode a JWT
     #   key = JWT::PQ::HybridKey.generate(:ml_dsa_65)
     #   token = JWT.encode({ sub: "u-1" }, key, "EdDSA+ML-DSA-65")
@@ -47,6 +54,8 @@ module JWT
       def initialize(ed25519:, ml_dsa:)
         require_eddsa_dependency!
         raise KeyError, "Expected JWT::PQ::Key, got #{ml_dsa.class}" unless ml_dsa.is_a?(Key)
+
+        HybridKey.send(:warn_deprecated)
 
         @ml_dsa_key = ml_dsa
         @op_mutex = Mutex.new
@@ -179,6 +188,26 @@ module JWT
               "Add it to your Gemfile: gem 'ed25519'"
       end
       private_class_method :require_eddsa_dependency!
+
+      @deprecation_warned = false
+      @deprecation_warn_lock = Mutex.new
+
+      # @api private
+      #
+      # Warn once per process that the `EdDSA+ML-DSA-*` format is deprecated.
+      def self.warn_deprecated
+        first = @deprecation_warn_lock.synchronize do
+          next false if @deprecation_warned
+
+          @deprecation_warned = true
+        end
+        return unless first
+
+        warn "jwt-pq: the EdDSA+ML-DSA-* hybrid format (JWT::PQ::HybridKey) is deprecated and will be removed " \
+             "in a future release. It is specific to jwt-pq; use JWT::PQ::CompositeKey, which follows " \
+             "#{Composite::DRAFT}, for new tokens. See MIGRATING.md."
+      end
+      private_class_method :warn_deprecated
 
       private
 

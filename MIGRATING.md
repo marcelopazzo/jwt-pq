@@ -34,12 +34,15 @@ long-lived tokens first.
 | must follow NSA CNSA 2.0 | `ML-DSA-87` |
 | are tightly constrained on token size | `ML-DSA-44` |
 
-**Use plain `ML-DSA-*`, not the hybrid mode, unless you control every
+**Use plain `ML-DSA-*`, not a hybrid, unless you control every
 verifier.** `ML-DSA-*` is standardized in
 [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) and verifies with
-any conforming library. The hybrid `EdDSA+ML-DSA-*` mode is specific to
-jwt-pq; the IETF's hybrid format, once published, would be added under
-its own `alg` names and this mode then deprecated (see [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md)).
+any conforming library. The composite algorithms (`ML-DSA-65-ES256` and
+the others) follow an IETF draft that can still change, so jwt-pq marks
+them experimental. The older `EdDSA+ML-DSA-*` mode is specific to jwt-pq
+and deprecated: see
+[From `EdDSA+ML-DSA-*` to composite ML-DSA](#from-eddsaml-dsa--to-composite-ml-dsa)
+and [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md).
 
 **Check that your tokens still fit.** ML-DSA signatures are large. A
 118-byte claims set with a 43-character `kid` produces, per algorithm:
@@ -232,6 +235,59 @@ refresh tokens. Then remove the classical branch from your verifiers and
 the classical key from the JWKS. Until you do this, the classical
 algorithm is still a way in: a forged RS256 token is accepted for as long
 as verifiers trust the RSA key.
+
+## From `EdDSA+ML-DSA-*` to composite ML-DSA
+
+jwt-pq 0.12.0 deprecates its own hybrid format, `EdDSA+ML-DSA-*`
+(`JWT::PQ::HybridKey`), and adds the composite algorithms of
+`draft-ietf-jose-pq-composite-sigs` (`JWT::PQ::CompositeKey`). Existing
+hybrid tokens and keys keep working until the format is removed in a
+later breaking release; building a `HybridKey` prints a deprecation
+warning once per process.
+
+There is no conversion: the two formats sign different bytes, so a
+token cannot be re-labelled, and a composite key's components must be
+new keys that are used nowhere else. Move the same way as from a
+classical algorithm, with both accepted for a while:
+
+| You use | Closest composite | What changes |
+|---|---|---|
+| `EdDSA+ML-DSA-44` | `ML-DSA-44-Ed25519` | Same two algorithms |
+| `EdDSA+ML-DSA-65` | `ML-DSA-65-ES256` or `ML-DSA-65-ES384` | ECDSA in place of Ed25519 |
+| `EdDSA+ML-DSA-87` | `ML-DSA-87-ES384` | ECDSA in place of Ed25519 |
+
+The draft pairs Ed25519 only with ML-DSA-44. If you need Ed25519 with a
+higher parameter set, there is no composite for it; consider plain
+`ML-DSA-65` or `ML-DSA-87`.
+
+1. Generate a composite key and store its private JWK where you store
+   secrets:
+
+   ```ruby
+   key = JWT::PQ::CompositeKey.generate("ML-DSA-65-ES256")
+   private_jwk = JWT::PQ::JWK.new(key).export(include_private: true)
+   ```
+
+2. Give every verifier the public key. Unlike a `HybridKey`, it has a
+   JWK form and can go in your JWKS (`JWT::PQ::JWK.new(key).export`).
+3. Make verifiers accept both, pinned from configuration, with the key
+   chosen by the token's `kid` or tried in turn:
+
+   ```ruby
+   JWT.decode(token, composite_key, true, algorithms: ["ML-DSA-65-ES256"])
+   JWT.decode(token, hybrid_key, true, algorithms: ["EdDSA+ML-DSA-65"])
+   ```
+
+4. Switch the issuer to the composite key, wait for the last hybrid
+   token to expire, then remove the `HybridKey` and its algorithm.
+
+The composite header has no `pq_alg` member, and the signature is the
+ML-DSA signature first, then the traditional one.
+
+Because the draft can still change, a later jwt-pq release may move to
+a revision whose tokens are not compatible with this one. Keep
+composite tokens short-lived and upgrade issuers and verifiers together
+(see SPEC.md, compatibility policy).
 
 ## Rolling back
 

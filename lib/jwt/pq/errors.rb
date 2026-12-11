@@ -6,7 +6,8 @@ module JWT
     class Error < StandardError; end
 
     # Raised when the ML-DSA backend cannot be used: liboqs by default,
-    # OpenSSL with `JWT_PQ_BACKEND=openssl`.
+    # OpenSSL with `JWT_PQ_BACKEND=openssl`. Also raised when Ruby's
+    # OpenSSL lacks Ed25519, for the composite `ML-DSA-44-Ed25519`.
     class BackendError < Error; end
 
     # Raised when liboqs reports a failure or is missing at load time.

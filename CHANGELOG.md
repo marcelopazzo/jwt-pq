@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Experimental PQ/T hybrid signatures: the composite ML-DSA algorithms of [`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) revision 07, `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384` and `ML-DSA-44-Ed25519`, through the new `JWT::PQ::CompositeKey` (`generate`, `from_public_key`, `from_private_key`). A composite key is an `AKP` JWK, so it works with `JWT::PQ::JWK`, `JWT::PQ::JWKSet` (including `fetch` and `loader`), `JWT::JWK` and ruby-jwt's `jwks:` option. The traditional half (ECDSA or Ed25519) uses Ruby's `openssl`, so no extra gem is needed. Checked against the JOSE examples of the draft's Appendix A. The draft is not an RFC and its `alg` names are not registered: a later jwt-pq release that moves to a newer revision may not verify tokens signed under this one (see SPEC.md) (#89)
+
+### Deprecated
+
+- The `EdDSA+ML-DSA-*` hybrid format and `JWT::PQ::HybridKey`, in favor of the composite algorithms above. It is jwt-pq's own format, which no other library implements. Existing tokens and keys keep working and the format does not change; building a `HybridKey` prints a warning once per process, and support will be removed in a later breaking release. The `ed25519` gem is now needed only for this deprecated mode. `MIGRATING.md` has the steps. The draft pairs Ed25519 only with ML-DSA-44: `EdDSA+ML-DSA-65` and `EdDSA+ML-DSA-87` have no composite with Ed25519, only with ECDSA (#89)
+
+### Changed
+
+- A JWKS member with `kty: "AKP"` and a composite `alg` is now imported as a `JWT::PQ::CompositeKey` by `JWT::PQ::JWKSet.import`, `JWKSet.fetch` and `JWKSet.loader`, where it was left out as unrecognized, and by `JWT::PQ::JWK.import`, where it was rejected as an unsupported algorithm. `JWT::PQ::JWK::ALGORITHMS` lists the composite names too (#89)
+
 ## [0.11.0] - 2026-12-10
 
 The first stable release with precompiled platform gems. It contains everything in 0.11.0.rc1 below, plus the change listed here.

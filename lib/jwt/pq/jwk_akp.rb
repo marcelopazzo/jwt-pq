@@ -3,7 +3,9 @@
 module JWT
   module PQ
     class JWK
-      # ruby-jwt JWK class for ML-DSA keys (`kty: "AKP"`, RFC 9964).
+      # ruby-jwt JWK class for ML-DSA keys (`kty: "AKP"`, RFC 9964), and for
+      # the composite ML-DSA keys of draft-ietf-jose-pq-composite-sigs
+      # ({JWT::PQ::CompositeKey}), which use the same key type.
       #
       # Subclassing `JWT::JWK::KeyBase` registers it with ruby-jwt, so ML-DSA
       # keys work through ruby-jwt's own JWK API, next to RSA, EC and (with
@@ -22,7 +24,7 @@ module JWT
       #   JWT.decode(token, nil, true, algorithms: %w[RS256 ML-DSA-65], jwks: set)
       class AKP < ::JWT::JWK::KeyBase # rubocop:disable Metrics/ClassLength
         KTY = "AKP"
-        KTYS = [KTY, JWT::PQ::Key, self].freeze
+        KTYS = [KTY, JWT::PQ::Key, JWT::PQ::CompositeKey, self].freeze
 
         # Members that define the key: they come from the key material and
         # cannot be set or overridden through params or `[]=`.
@@ -64,7 +66,7 @@ module JWT
         end
         private_constant :KeyCache
 
-        # @param key [JWT::PQ::Key, Hash, JWT::JWK::KeyBase] the key, or its
+        # @param key [JWT::PQ::Key, JWT::PQ::CompositeKey, Hash, JWT::JWK::KeyBase] the key, or its
         #   JWK members (string or symbol keys).
         # @param params [Hash, String, nil] extra JWK members such as `kid`
         #   or `use`; a String is taken as the `kid`. `alg` may restate the
@@ -82,13 +84,13 @@ module JWT
           super(options, freeze_public_members(key_params.merge(params)))
         end
 
-        # @return [JWT::PQ::Key] the public key, built on first use.
+        # @return [JWT::PQ::Key, JWT::PQ::CompositeKey] the public key, built on first use.
         # @raise [JWT::JWKError] if `pub` is not a valid key for `alg`.
         def verify_key
           @keys.verify_key || @keys.synchronize { @keys.verify_key ||= build_key(include_private: false) }
         end
 
-        # @return [JWT::PQ::Key, nil] the private key, built on first use,
+        # @return [JWT::PQ::Key, JWT::PQ::CompositeKey, nil] the private key, built on first use,
         #   or nil for a public JWK or once that key has been destroyed.
         # @raise [JWT::JWKError] if `priv` is invalid or does not match `pub`.
         def signing_key
@@ -211,12 +213,12 @@ module JWT
 
         def extract_key_params(key)
           case key
-          when JWT::PQ::Key then params_from_key(key)
+          when JWT::PQ::Key, JWT::PQ::CompositeKey then params_from_key(key)
           when AKP then params_from_akp(key)
           when ::JWT::JWK::KeyBase then key.export(include_private: true).transform_keys(&:to_sym)
           when Hash then params_from_hash(key)
           else
-            raise ArgumentError, "key must be a JWT::PQ::Key, a JWT::JWK::KeyBase or a Hash of AKP members"
+            raise ArgumentError, "key must be a JWT::PQ::Key, a JWT::PQ::CompositeKey, a JWT::JWK::KeyBase or a Hash of AKP members"
           end
         end
 
@@ -260,8 +262,9 @@ module JWT
         def private_member
           key = @keys.held_signing_key
           unless key
-            # Imported members: export only a seed that checks out against pub.
-            raise ::JWT::JWKError, "This #{self[:alg]} JWK's 'priv' is not an RFC 9964 seed, so it cannot be exported" unless self[:priv].is_a?(String) && self[:priv].length == 43
+            # Imported members: export only a seed that checks out against
+            # pub. A composite priv has one form, checked when it is built.
+            raise ::JWT::JWKError, "This #{self[:alg]} JWK's 'priv' is not an RFC 9964 seed, so it cannot be exported" unless self[:priv].is_a?(String) && (self[:priv].length == 43 || JWT::PQ::Composite::ALGORITHMS.key?(self[:alg]))
 
             key = signing_key
           end

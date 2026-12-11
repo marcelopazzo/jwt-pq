@@ -169,14 +169,23 @@ module JWT
       # secret key. Caller is responsible for buffer lifecycle (allocation,
       # zeroing). Used by JWT::PQ::Key to avoid re-allocating+copying the
       # secret key on every sign call.
-      def sign_with_sk_buffer(message, sk_buf)
+      #
+      # `context` is the FIPS 204 context string (at most 255 bytes), or
+      # nil for the empty context that plain ML-DSA JWS uses.
+      def sign_with_sk_buffer(message, sk_buf, context = nil)
         sig = self.class.sign_handle(@algorithm)
         sig_buf = FFI::MemoryPointer.new(:uint8, @sizes[:signature])
         sig_len = FFI::MemoryPointer.new(:size_t)
         msg_buf = FFI::MemoryPointer.from_string(message)
 
-        status = LibOQS.OQS_SIG_sign(sig, sig_buf, sig_len,
-                                     msg_buf, message.bytesize, sk_buf)
+        status =
+          if context
+            ctx_buf = context_buffer(context)
+            LibOQS.OQS_SIG_sign_with_ctx_str(sig, sig_buf, sig_len, msg_buf, message.bytesize,
+                                             ctx_buf, context.bytesize, sk_buf)
+          else
+            LibOQS.OQS_SIG_sign(sig, sig_buf, sig_len, msg_buf, message.bytesize, sk_buf)
+          end
         raise SignatureError, "Signing failed for #{@algorithm}" unless status == LibOQS::OQS_SUCCESS
 
         sig_buf.read_bytes(sig_len.read(:size_t))
@@ -196,14 +205,22 @@ module JWT
       # the public key. Caller is responsible for buffer lifecycle. Used by
       # JWT::PQ::Key to avoid re-allocating+copying the public key on every
       # verify call.
-      def verify_with_pk_buffer(message, signature, pk_buf)
+      #
+      # `context` as in {#sign_with_sk_buffer}.
+      def verify_with_pk_buffer(message, signature, pk_buf, context = nil)
         sig = self.class.verify_handle(@algorithm)
         msg_buf = FFI::MemoryPointer.from_string(message)
         sig_buf = FFI::MemoryPointer.new(:uint8, signature.bytesize)
         sig_buf.put_bytes(0, signature)
 
-        status = LibOQS.OQS_SIG_verify(sig, msg_buf, message.bytesize,
-                                       sig_buf, signature.bytesize, pk_buf)
+        status =
+          if context
+            ctx_buf = context_buffer(context)
+            LibOQS.OQS_SIG_verify_with_ctx_str(sig, msg_buf, message.bytesize, sig_buf, signature.bytesize,
+                                               ctx_buf, context.bytesize, pk_buf)
+          else
+            LibOQS.OQS_SIG_verify(sig, msg_buf, message.bytesize, sig_buf, signature.bytesize, pk_buf)
+          end
         status == LibOQS::OQS_SUCCESS
       end
 
@@ -227,6 +244,20 @@ module JWT
       end
 
       private
+
+      # The context string in native memory. Raises when the loaded liboqs
+      # cannot take one: that is the host's library, not a bad signature.
+      def context_buffer(context)
+        unless LibOQS.context_strings?
+          # simplecov:disable — reached only with a liboqs older than 0.12.0
+          raise LiboqsError, "The loaded liboqs cannot sign or verify #{@algorithm} with a context string, " \
+                             "which composite ML-DSA needs (liboqs 0.12.0 or later)"
+          # simplecov:enable
+        end
+        raise ArgumentError, "ML-DSA context string longer than 255 bytes" if context.bytesize > 255
+
+        FFI::MemoryPointer.from_string(context)
+      end
 
       def validate_seed!(seed)
         return if seed.is_a?(String) && seed.bytesize == SEED_SIZE
@@ -274,14 +305,14 @@ module JWT
           !@sk_buffer.nil?
         end
 
-        def sign(message)
+        def sign(message, context = nil)
           raise KeyError, "Private key not available — cannot sign" unless @sk_buffer
 
-          @ml_dsa.sign_with_sk_buffer(message, @sk_buffer)
+          @ml_dsa.sign_with_sk_buffer(message, @sk_buffer, context)
         end
 
-        def verify(message, signature)
-          @ml_dsa.verify_with_pk_buffer(message, signature, @pk_buffer)
+        def verify(message, signature, context = nil)
+          @ml_dsa.verify_with_pk_buffer(message, signature, @pk_buffer, context)
         end
 
         def clear_private!
