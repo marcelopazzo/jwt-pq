@@ -690,21 +690,21 @@ A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute h
 
 ## Performance
 
-`JWT.encode` and `JWT.decode`, measured with `bench/sign_throughput.rb` and `bench/verify_throughput.rb` (and the hybrid variants) using `benchmark-ips`. Hardware: Apple M4 Max, macOS 26, Ruby 4.0.10, the default backend with the bundled liboqs 0.17.0, OpenSSL 4.1.0 for the traditional half of the composite algorithms, single-threaded. Each figure is the mean of two runs, which differed by 1.5% or less.
+`JWT.encode` and `JWT.decode`, measured with `bench/sign_throughput.rb` and `bench/verify_throughput.rb` (and the hybrid variants) using `benchmark-ips`. Hardware: Apple M4 Max, macOS 26, Ruby 4.0.10, the default backend with the bundled liboqs 0.17.0, OpenSSL 4.1.0 for the traditional half of the composite algorithms, single-threaded. Each figure is the mean of two runs, which differed by about 1% or less.
 
 | Algorithm | Sign | Verify |
 |---|---|---|
-| ML-DSA-44 | 17,163 ops/s (58 µs) | 29,643 ops/s (34 µs) |
-| ML-DSA-65 | 11,707 ops/s (85 µs) | 20,548 ops/s (49 µs) |
-| ML-DSA-87 | 8,521 ops/s (117 µs) | 13,318 ops/s (75 µs) |
-| ML-DSA-44-ES256 | 13,435 ops/s (74 µs) | 13,610 ops/s (73 µs) |
-| ML-DSA-65-ES256 | 9,748 ops/s (103 µs) | 11,266 ops/s (89 µs) |
-| ML-DSA-65-ES384 | 5,169 ops/s (193 µs) | 3,647 ops/s (274 µs) |
-| ML-DSA-87-ES384 | 4,434 ops/s (226 µs) | 3,327 ops/s (301 µs) |
-| ML-DSA-44-Ed25519 | 12,771 ops/s (78 µs) | 12,672 ops/s (79 µs) |
-| EdDSA+ML-DSA-65 (deprecated) | 10,008 ops/s (100 µs) | 11,324 ops/s (88 µs) |
+| ML-DSA-44 | 18,564 ops/s (54 µs) | 32,445 ops/s (31 µs) |
+| ML-DSA-65 | 12,551 ops/s (80 µs) | 22,332 ops/s (45 µs) |
+| ML-DSA-87 | 9,101 ops/s (110 µs) | 14,138 ops/s (71 µs) |
+| ML-DSA-44-ES256 | 14,645 ops/s (68 µs) | 14,935 ops/s (67 µs) |
+| ML-DSA-65-ES256 | 10,616 ops/s (94 µs) | 12,169 ops/s (82 µs) |
+| ML-DSA-65-ES384 | 5,503 ops/s (182 µs) | 3,831 ops/s (261 µs) |
+| ML-DSA-87-ES384 | 4,709 ops/s (212 µs) | 3,503 ops/s (285 µs) |
+| ML-DSA-44-Ed25519 | 13,875 ops/s (72 µs) | 13,540 ops/s (74 µs) |
+| EdDSA+ML-DSA-65 (deprecated) | 10,689 ops/s (94 µs) | 12,005 ops/s (83 µs) |
 
-A composite signature costs its ML-DSA signature plus the traditional one. On this machine P-256 and Ed25519 add about 15 to 20 µs to signing and 40 to 45 µs to verification; P-384 adds about 110 µs to signing and 225 µs to verification, so the `-ES384` algorithms verify more slowly than they sign.
+A composite signature costs its ML-DSA signature plus the traditional one. On this machine P-256 and Ed25519 add about 15 to 20 µs to signing and 35 to 45 µs to verification; P-384 adds about 105 µs to signing and 215 µs to verification, so the `-ES384` algorithms verify more slowly than they sign.
 
 Numbers are illustrative: rerun on your target hardware before capacity planning, with `ALG` set to any algorithm in the table except the deprecated one, for example `ALG=ML-DSA-65-ES256 bundle exec ruby bench/sign_throughput.rb`.
 
@@ -775,9 +775,9 @@ The same machine and runs as the table in [Performance](#performance), with Open
 
 | Algorithm | Sign, liboqs | Sign, OpenSSL | Verify, liboqs | Verify, OpenSSL |
 |---|---|---|---|---|
-| ML-DSA-44 | 17,163 ops/s | 4,741 ops/s | 29,643 ops/s | 18,001 ops/s |
-| ML-DSA-65 | 11,707 ops/s | 2,914 ops/s | 20,548 ops/s | 12,495 ops/s |
-| ML-DSA-87 | 8,521 ops/s | 2,470 ops/s | 13,318 ops/s | 8,274 ops/s |
+| ML-DSA-44 | 18,564 ops/s | 4,990 ops/s | 32,445 ops/s | 19,197 ops/s |
+| ML-DSA-65 | 12,551 ops/s | 3,062 ops/s | 22,332 ops/s | 13,256 ops/s |
+| ML-DSA-87 | 9,101 ops/s | 2,602 ops/s | 14,138 ops/s | 8,765 ops/s |
 
 The backend changes only the ML-DSA half of a composite algorithm (its traditional half is OpenSSL on both), so
 the composite algorithms differ between backends by the same amounts. Rerun on your hardware with
