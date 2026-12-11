@@ -2,22 +2,14 @@
 
 require "benchmark/ips"
 require "jwt"
-require "jwt/pq"
+require_relative "fixture_keys"
 
+# ML-DSA-44, ML-DSA-65, ML-DSA-87 or a composite algorithm such as ML-DSA-65-ES256.
 ALG = ENV.fetch("ALG", "ML-DSA-65")
-FIXTURES = {
-  "ML-DSA-44" => "ml_dsa_44_sk.pem",
-  "ML-DSA-65" => "ml_dsa_65_sk.pem",
-  "ML-DSA-87" => "ml_dsa_87_sk.pem"
-}.freeze
-
-fixture_name = FIXTURES.fetch(ALG) { abort "Unknown ALG=#{ALG}. Expected one of: #{FIXTURES.keys.join(", ")}" }
-fixture_path = File.expand_path("fixtures/#{fixture_name}", __dir__)
 
 PAYLOAD = { sub: "user-123", iat: 1_700_000_000, exp: 1_700_003_600 }.freeze
 
-abort "Missing bench fixture: #{fixture_path}" unless File.exist?(fixture_path)
-key = JWT::PQ::Key.from_pem(File.read(fixture_path))
+key = FixtureKeys.load(ALG)
 
 100.times { JWT.encode(PAYLOAD, key, ALG) }
 

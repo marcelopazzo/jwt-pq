@@ -690,16 +690,23 @@ A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute h
 
 ## Performance
 
-Measured with `bench/sign_throughput.rb` / `bench/verify_throughput.rb` (and the hybrid variants) using `benchmark-ips`. Hardware: Intel Core i9-9880H @ 2.30 GHz, macOS, Ruby 3.4.6, bundled liboqs 0.15.0, single-threaded.
+`JWT.encode` and `JWT.decode`, measured with `bench/sign_throughput.rb` and `bench/verify_throughput.rb` (and the hybrid variants) using `benchmark-ips`. Hardware: Apple M4 Max, macOS 26, Ruby 4.0.10, the default backend with the bundled liboqs 0.17.0, OpenSSL 4.1.0 for the traditional half of the composite algorithms, single-threaded. Each figure is the mean of two runs, which differed by about 1% or less.
 
 | Algorithm | Sign | Verify |
 |---|---|---|
-| ML-DSA-44 | 8,026 ops/s (125 µs) | 11,074 ops/s (90 µs) |
-| ML-DSA-65 | 5,972 ops/s (167 µs) | 9,339 ops/s (107 µs) |
-| ML-DSA-87 | 4,911 ops/s (204 µs) | 6,471 ops/s (155 µs) |
-| EdDSA+ML-DSA-65 | 4,695 ops/s (213 µs) | 3,924 ops/s (255 µs) |
+| ML-DSA-44 | 18,564 ops/s (54 µs) | 32,445 ops/s (31 µs) |
+| ML-DSA-65 | 12,551 ops/s (80 µs) | 22,332 ops/s (45 µs) |
+| ML-DSA-87 | 9,101 ops/s (110 µs) | 14,138 ops/s (71 µs) |
+| ML-DSA-44-ES256 | 14,645 ops/s (68 µs) | 14,935 ops/s (67 µs) |
+| ML-DSA-65-ES256 | 10,616 ops/s (94 µs) | 12,169 ops/s (82 µs) |
+| ML-DSA-65-ES384 | 5,503 ops/s (182 µs) | 3,831 ops/s (261 µs) |
+| ML-DSA-87-ES384 | 4,709 ops/s (212 µs) | 3,503 ops/s (285 µs) |
+| ML-DSA-44-Ed25519 | 13,875 ops/s (72 µs) | 13,540 ops/s (74 µs) |
+| EdDSA+ML-DSA-65 (deprecated) | 10,689 ops/s (94 µs) | 12,005 ops/s (83 µs) |
 
-Numbers are illustrative — rerun `bundle exec ruby bench/sign_throughput.rb` on your target hardware before capacity-planning. ML-DSA is ~1–2 orders of magnitude slower than Ed25519 (~70 k sigs/s on the same box); plan accordingly.
+A composite signature costs its ML-DSA signature plus the traditional one. On this machine P-256 and Ed25519 add about 15 to 20 µs to signing and 35 to 45 µs to verification; P-384 adds about 105 µs to signing and 215 µs to verification, so the `-ES384` algorithms verify more slowly than they sign.
+
+Numbers are illustrative: rerun on your target hardware before capacity planning, with `ALG` set to any algorithm in the table except the deprecated one, for example `ALG=ML-DSA-65-ES256 bundle exec ruby bench/sign_throughput.rb`.
 
 ## Backends
 
@@ -764,16 +771,16 @@ raised there. `LiboqsError` is a `BackendError`, so one `rescue` covers both.
 
 ### Performance by backend
 
-`JWT.encode` / `JWT.decode` on an Apple M4 Max, Ruby 4.0, liboqs 0.16.0 and OpenSSL 4.1, single-threaded:
+The same machine and runs as the table in [Performance](#performance), with OpenSSL 4.1.0:
 
 | Algorithm | Sign, liboqs | Sign, OpenSSL | Verify, liboqs | Verify, OpenSSL |
 |---|---|---|---|---|
-| ML-DSA-44 | 19,048 ops/s | 5,012 ops/s | 34,283 ops/s | 19,932 ops/s |
-| ML-DSA-65 | 12,716 ops/s | 3,125 ops/s | 23,321 ops/s | 13,676 ops/s |
-| ML-DSA-87 | 9,264 ops/s | 2,645 ops/s | 14,632 ops/s | 8,946 ops/s |
+| ML-DSA-44 | 18,564 ops/s | 4,990 ops/s | 32,445 ops/s | 19,197 ops/s |
+| ML-DSA-65 | 12,551 ops/s | 3,062 ops/s | 22,332 ops/s | 13,256 ops/s |
+| ML-DSA-87 | 9,101 ops/s | 2,602 ops/s | 14,138 ops/s | 8,765 ops/s |
 
-This machine is much faster than the one behind the table in [Performance](#performance), so compare the
-two backends within this table, not these numbers with those. Rerun on your hardware with
+The backend changes only the ML-DSA half of a composite algorithm (its traditional half is OpenSSL on both), so
+the composite algorithms differ between backends by the same amounts. Rerun on your hardware with
 `JWT_PQ_BACKEND=openssl bundle exec ruby bench/sign_throughput.rb` (and `bench/verify_throughput.rb`); each
 prints the backend it measured.
 
@@ -793,7 +800,7 @@ See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, 
 
 `JWT::PQ::Key`, `JWT::PQ::CompositeKey` and `JWT::PQ::HybridKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (composite and hybrid sign also cover both component signatures atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`, `#jwk_thumbprint_uri`) do not take the mutex.
 
-The mutex cost is negligible against ML-DSA signing latency (~130–200 µs): single-threaded ML-DSA-65 throughput stays within run-to-run noise of the pre-mutex baseline (~7300 sigs/s on an i9-9880H). Under MRI the GVL already serializes signing within a single process; the mutex exists to guarantee atomicity against `destroy!`, not to extract parallelism.
+The mutex cost is negligible against ML-DSA signing latency: when the mutex was added, single-threaded ML-DSA-65 throughput stayed within run-to-run noise of the pre-mutex baseline (~7300 sigs/s, about 137 µs per signature, on an i9-9880H). Under MRI the GVL already serializes signing within a single process; the mutex exists to guarantee atomicity against `destroy!`, not to extract parallelism.
 
 **Forking.** Keys can be used in forked workers (Puma, Unicorn, Resque, etc.). Only the forking thread survives `fork(2)`, so a thread that was signing in the parent does not exist in the child, and on MRI its lock on the key does not carry over. Call `JWT::PQ.reset_handles!` from your post-fork hook (`on_worker_boot` in Puma, `after_fork` in Unicorn) so each worker allocates its own liboqs handles. `destroy!` wipes a key only in the process that calls it: workers forked earlier keep their own copy, so destroy the key in each process that holds it, or load keys in each worker after the fork.
 

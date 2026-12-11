@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A JWKS member with `kty: "AKP"` and a composite `alg` is now imported as a `JWT::PQ::CompositeKey` by `JWT::PQ::JWKSet.import`, `JWKSet.fetch` and `JWKSet.loader`, where it was left out as unrecognized, and by `JWT::PQ::JWK.import`, where it was rejected as an unsupported algorithm. `JWT::PQ::JWK::ALGORITHMS` lists the composite names too (#89)
+- The README's performance tables are re-measured on one machine (Apple M4 Max, liboqs 0.17.0, OpenSSL 4.1.0) and now cover the composite algorithms; the table from an older Intel machine is gone. `bench/sign_throughput.rb` and `bench/verify_throughput.rb` take a composite name in `ALG` (#89).
 
 ## [0.11.0] - 2026-12-10
 
