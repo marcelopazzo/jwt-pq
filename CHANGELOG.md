@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Experimental PQ/T hybrid signatures: the composite ML-DSA algorithms of [`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) revision 07, `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384` and `ML-DSA-44-Ed25519`, through the new `JWT::PQ::CompositeKey` (`generate`, `from_public_key`, `from_private_key`). A composite key is an `AKP` JWK, so it works with `JWT::PQ::JWK`, `JWT::PQ::JWKSet` (including `fetch` and `loader`), `JWT::JWK` and ruby-jwt's `jwks:` option. The traditional half (ECDSA or Ed25519) uses Ruby's `openssl`, so no extra gem is needed. Checked against the JOSE examples of the draft's Appendix A. The draft is not an RFC and its `alg` names are not registered: a later jwt-pq release that moves to a newer revision may not verify tokens signed under this one (see SPEC.md) (#89)
+- Cross-interop CI for the composite algorithms against `jwx-go/compsig` (Go, draft revision 07): whole tokens issued on each side and verified on the other, matching RFC 7638 thumbprints, rejected tampered tokens and keys of another algorithm, and private JWKs that import on both sides with the same `priv` (#89)
 
 ### Deprecated
 
