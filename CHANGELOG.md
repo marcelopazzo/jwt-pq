@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ML-DSA-*` tokens can be signed and verified with `OpenSSL::PKey` keys, and JWKs made from them, when ruby-jwt has its own ML-DSA (3.5.0 and later). jwt-pq registers the same algorithm names, so requiring it made those keys fail with "Expected a JWT::PQ::Key"; it now hands them to ruby-jwt. `JWT::PQ::Key` keys keep using jwt-pq's backend. The README says what ruby-jwt offers on its own and how to use the two together (#146)
+
 ## [0.12.0] - 2026-12-11
 
 ### Added

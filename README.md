@@ -29,6 +29,57 @@ classical and ML-DSA tokens side by side until the old key is retired.
 - On x86_64 or aarch64 Linux with glibc 2.28 or later or with musl, and on Apple silicon Macs (macOS 11 or later): nothing else. RubyGems and Bundler install a [precompiled gem](#precompiled-gems) that already contains liboqs
 - Elsewhere, or when installing from source: a C compiler (gcc or clang) and CMake >= 3.15, to build the bundled liboqs. On Alpine, aarch64 also needs `linux-headers`. Neither is needed with `JWT_PQ_BACKEND=openssl`, which uses the ML-DSA in OpenSSL >= 3.5 instead: see [Backends](#backends)
 
+## Do you need jwt-pq?
+
+ruby-jwt has its own ML-DSA since 3.5.0: `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` with `OpenSSL::PKey` keys,
+and the `AKP` JWK type (RFC 9964). It needs Ruby linked against OpenSSL 3.5 or later, and the `openssl` gem
+3.0 or later.
+
+**ruby-jwt alone is enough** when every host has that OpenSSL and plain ML-DSA is all you need:
+
+```ruby
+require "jwt"
+
+key = OpenSSL::PKey.generate_key("ML-DSA-65")
+token = JWT.encode({ sub: "user-1" }, key, "ML-DSA-65")
+JWT.decode(token, key, true, algorithms: ["ML-DSA-65"])
+```
+
+**Use jwt-pq** when you need any of these:
+
+- ML-DSA where Ruby links an OpenSSL older than 3.5 (Ubuntu 24.04, Debian 12): jwt-pq brings liboqs
+- faster signing and verifying, with liboqs ([measured](#performance-by-backend) through jwt-pq on both)
+- the experimental [composite signatures](#pqt-hybrid-composite-ml-dsa-experimental) (ML-DSA with ECDSA or Ed25519)
+- a [remote JWKS loader](#fetching-a-remote-jwks) with caching, key rotation and a stale fallback
+- `destroy!`, to wipe a private key from memory (at once on liboqs: see [Backends](#backends))
+
+### Using both
+
+Tokens, JWKs and PEMs are the same in both, so one side can issue with ruby-jwt and the other verify with
+jwt-pq, or the reverse. In one process, the key you pass decides which one does the work:
+
+| Key | ML-DSA done by |
+|---|---|
+| `JWT::PQ::Key`, or a JWK made from one | jwt-pq, on its [backend](#backends) |
+| `OpenSSL::PKey::PKey`, or a JWK made from one | ruby-jwt, on OpenSSL, whatever `JWT_PQ_BACKEND` says |
+| an `AKP` JWK or JWKS given as a Hash | jwt-pq, once `jwt/pq` is required |
+
+To move a key from one to the other, go through PEM:
+
+```ruby
+pq_key = JWT::PQ::Key.from_pem(openssl_key.private_to_pem)
+openssl_key = OpenSSL::PKey.read(pq_key.private_to_pem)
+```
+
+The default `kid` differs: jwt-pq uses the RFC 7638 thumbprint, ruby-jwt a digest of the public key. Set `kid`
+yourself, or make ruby-jwt use the thumbprint too, for all its key types:
+
+```ruby
+JWT.configuration.jwk.kid_generator_type = :rfc7638_thumbprint
+```
+
+jwt-pq 0.12.0 and earlier reject `OpenSSL::PKey` keys for `ML-DSA-*`, even with ruby-jwt 3.5.0.
+
 ## Installation
 
 ```ruby
@@ -806,7 +857,7 @@ The mutex cost is negligible against ML-DSA signing latency: when the mutex was 
 
 ## Algorithm registration
 
-`require "jwt/pq"` registers `ML-DSA-{44,65,87}`, the five composite algorithms and the deprecated `EdDSA+ML-DSA-{44,65,87}` with ruby-jwt via the **public** `JWT::JWA::SigningAlgorithm.register_algorithm` API — this is not a monkey-patch. The registration is idempotent and coexists with other custom algorithms (e.g. `jwt-eddsa`). Load order between `jwt` and `jwt/pq` does not matter.
+`require "jwt/pq"` registers `ML-DSA-{44,65,87}`, the five composite algorithms and the deprecated `EdDSA+ML-DSA-{44,65,87}` with ruby-jwt via the **public** `JWT::JWA::SigningAlgorithm.register_algorithm` API — this is not a monkey-patch. The registration is idempotent and coexists with other custom algorithms (e.g. `jwt-eddsa`). Load order between `jwt` and `jwt/pq` does not matter. ruby-jwt 3.5.0 and later register `ML-DSA-*` too; jwt-pq takes those names over and hands `OpenSSL::PKey` keys back to ruby-jwt (see [Using both](#using-both)).
 
 ## Security
 

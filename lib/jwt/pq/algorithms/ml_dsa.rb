@@ -23,11 +23,17 @@ module JWT
         end
 
         def sign(data:, signing_key:)
+          native = native_for(signing_key)
+          return native.sign(data: data, signing_key: signing_key) if native
+
           key = resolve_signing_key(signing_key)
           key.sign(data)
         end
 
         def verify(data:, signature:, verification_key:)
+          native = native_for(verification_key)
+          return native.verify(data: data, signature: signature, verification_key: verification_key) if native
+
           verification_key = unwrap_verification_key(verification_key)
           # A composite key is an AKP key too, but for another algorithm.
           return false if verification_key == :not_this_key || verification_key.is_a?(JWT::PQ::CompositeKey)
@@ -56,6 +62,18 @@ module JWT
         end
 
         private
+
+        # ruby-jwt 3.5.0 has its own ML-DSA under the same names, for
+        # OpenSSL::PKey::PKey keys, and registering ours replaces it. Hand
+        # those keys back to it: an application that uses them must keep
+        # working when something loads jwt-pq. The key type decides, so
+        # this is not a backend switch: a JWT::PQ::Key never gets here.
+        #
+        # instance_of?, not is_a?: RSA, EC and the other classical types
+        # are subclasses, and keep our error, which names JWT::PQ::Key.
+        def native_for(key)
+          ::JWT::JWA::MlDsa.new(alg) if key.instance_of?(::OpenSSL::PKey::PKey) && defined?(::JWT::JWA::MlDsa)
+        end
 
         # ruby-jwt before 3.2 hands JWK objects to the algorithm as they
         # are, and tries every JWK of a mixed list with every allowed
