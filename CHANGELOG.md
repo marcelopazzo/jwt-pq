@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-22
+
 ### Removed
 
 - **Breaking:** the `EdDSA+ML-DSA-*` hybrid format, jwt-pq's own, deprecated in 0.12.0: the algorithms `EdDSA+ML-DSA-44`, `EdDSA+ML-DSA-65` and `EdDSA+ML-DSA-87`, `JWT::PQ::HybridKey`, `JWT::PQ.hybrid_available?` and `JWT::PQ::MissingDependencyError`. Tokens signed with it no longer verify: move to the composite algorithms (`JWT::PQ::CompositeKey`) on 0.12.x, which has both formats, before upgrading (see `MIGRATING.md`). jwt-pq no longer uses the `ed25519` gem (#89)
@@ -349,7 +351,8 @@ Throughput on Ruby 3.4.6, macOS x86_64, liboqs 0.15.0 (benchmark-ips, 2s warmup 
   - Optional dependency on jwt-eddsa / ed25519
 - Error classes: `LiboqsError`, `KeyError`, `SignatureError`, `MissingDependencyError`
 
-[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/marcelopazzo/jwt-pq/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/marcelopazzo/jwt-pq/compare/v0.11.0.rc1...v0.11.0
 [0.11.0.rc1]: https://github.com/marcelopazzo/jwt-pq/compare/v0.10.0...v0.11.0.rc1
