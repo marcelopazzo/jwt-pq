@@ -70,8 +70,9 @@ module JWT
         # working when something loads jwt-pq. The key type decides, so
         # this is not a backend switch: a JWT::PQ::Key never gets here.
         #
-        # instance_of?, not is_a?: RSA, EC and the other classical types
-        # are subclasses, and keep our error, which names JWT::PQ::Key.
+        # instance_of?, not is_a?: RSA, EC, DSA and DH keys are subclasses,
+        # and keep our error, which names JWT::PQ::Key. Ed25519 and the like
+        # have no class of their own, so ruby-jwt rejects those.
         def native_for(key)
           ::JWT::JWA::MlDsa.new(alg) if key.instance_of?(::OpenSSL::PKey::PKey) && defined?(::JWT::JWA::MlDsa)
         end

@@ -64,12 +64,26 @@ jwt-pq, or the reverse. In one process, the key you pass decides which one does 
 | `OpenSSL::PKey::PKey`, or a JWK made from one | ruby-jwt, on OpenSSL, whatever `JWT_PQ_BACKEND` says |
 | an `AKP` JWK or JWKS given as a Hash | jwt-pq, once `jwt/pq` is required |
 
+Requiring `jwt/pq` changes two things for code written against ruby-jwt's own ML-DSA:
+
+- `JWT::JWK.import` of an `AKP` Hash returns a `JWT::PQ::JWK::AKP`. Its `verify_key` and `signing_key` are
+  `JWT::PQ::Key`, not `OpenSSL::PKey`, and it has no `public_key` or `keypair`.
+- An `OpenSSL::PKey` of another parameter set than the token's fails with `JWT::VerificationError`, as any
+  other wrong key does, where ruby-jwt alone raises `JWT::IncorrectAlgorithm`.
+
 To move a key from one to the other, go through PEM:
 
 ```ruby
+# Private key
 pq_key = JWT::PQ::Key.from_pem(openssl_key.private_to_pem)
 openssl_key = OpenSSL::PKey.read(pq_key.private_to_pem)
+
+# Public key
+pq_public = JWT::PQ::Key.from_pem(openssl_key.public_to_pem)
+openssl_public = OpenSSL::PKey.read(pq_public.to_pem)
 ```
+
+An OpenSSL private key without its seed needs `JWT::PQ::Key.from_pem_pair`, with both PEMs.
 
 The default `kid` differs: jwt-pq uses the RFC 7638 thumbprint, ruby-jwt a digest of the public key. Set `kid`
 yourself, or make ruby-jwt use the thumbprint too, for all its key types:
@@ -761,8 +775,9 @@ Numbers are illustrative: rerun on your target hardware before capacity planning
 
 ## Backends
 
-ML-DSA runs on one of two backends. liboqs is the default; OpenSSL is used only when you ask for it with
-`JWT_PQ_BACKEND=openssl`. jwt-pq never switches backend on its own. Keys, signatures, PEMs and JWKs are the
+`JWT::PQ::Key` keys run on one of two backends. liboqs is the default; OpenSSL is used only when you ask for it
+with `JWT_PQ_BACKEND=openssl`. jwt-pq never switches backend on its own. (`OpenSSL::PKey` keys are not jwt-pq's:
+ruby-jwt handles them, see [Using both](#using-both).) Keys, signatures, PEMs and JWKs are the
 same on both: a key made on one works on the other.
 
 | | `:liboqs` (default, recommended) | `:openssl` |
