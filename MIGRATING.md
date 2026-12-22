@@ -39,8 +39,8 @@ verifier.** `ML-DSA-*` is standardized in
 [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/) and verifies with
 any conforming library. The composite algorithms (`ML-DSA-65-ES256` and
 the others) follow an IETF draft that can still change, so jwt-pq marks
-them experimental. The older `EdDSA+ML-DSA-*` mode is specific to jwt-pq
-and deprecated: see
+them experimental. The older `EdDSA+ML-DSA-*` mode was specific to jwt-pq
+and is removed in 0.13.0: see
 [From `EdDSA+ML-DSA-*` to composite ML-DSA](#from-eddsaml-dsa--to-composite-ml-dsa)
 and [SPEC.md](https://github.com/marcelopazzo/jwt-pq/blob/main/SPEC.md).
 
@@ -69,8 +69,8 @@ Things that commonly break:
 
 The README's
 [Token size](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#token-size)
-section has the same measurements with signature, header-line, hybrid
-token and JWKS entry sizes.
+section has the same measurements with signature, header-line and JWKS entry
+sizes.
 
 Signing and verification are also slower than Ed25519 (see the
 [performance table](https://github.com/marcelopazzo/jwt-pq/blob/main/README.md#performance)), though still thousands of
@@ -238,12 +238,12 @@ as verifiers trust the RSA key.
 
 ## From `EdDSA+ML-DSA-*` to composite ML-DSA
 
-jwt-pq 0.12.0 deprecates its own hybrid format, `EdDSA+ML-DSA-*`
-(`JWT::PQ::HybridKey`), and adds the composite algorithms of
-`draft-ietf-jose-pq-composite-sigs` (`JWT::PQ::CompositeKey`). Existing
-hybrid tokens and keys keep working until the format is removed in a
-later breaking release; building a `HybridKey` prints a deprecation
-warning once per process.
+jwt-pq 0.13.0 removes its own hybrid format, `EdDSA+ML-DSA-*`
+(`JWT::PQ::HybridKey`), deprecated in 0.12.0 in favor of the composite
+algorithms of `draft-ietf-jose-pq-composite-sigs`
+(`JWT::PQ::CompositeKey`). From 0.13.0 on, hybrid tokens no longer
+verify. 0.12.x has both formats, so do the steps below on 0.12.x, and
+upgrade to 0.13.0 only when they are finished.
 
 There is no conversion: the two formats sign different bytes, so a
 token cannot be re-labelled, and a composite key's components must be
@@ -280,6 +280,8 @@ higher parameter set, there is no composite for it; consider plain
 
 4. Switch the issuer to the composite key, wait for the last hybrid
    token to expire, then remove the `HybridKey` and its algorithm.
+5. Upgrade to 0.13.0 or later. Drop the `ed25519` gem from your Gemfile
+   if nothing else uses it.
 
 The composite header has no `pq_alg` member, and the signature is the
 ML-DSA signature first, then the traditional one.

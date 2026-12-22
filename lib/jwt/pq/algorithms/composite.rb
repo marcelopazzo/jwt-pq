@@ -28,7 +28,7 @@ module JWT
           # Another key type, or a composite key of another algorithm,
           # cannot have made this signature. False, not a raise: ruby-jwt
           # tries each candidate key with each allowed algorithm.
-          return false if key == :not_this_key || key.is_a?(JWT::PQ::Key) || key.is_a?(JWT::PQ::HybridKey)
+          return false if key == :not_this_key || key.is_a?(JWT::PQ::Key)
 
           unless key.is_a?(JWT::PQ::CompositeKey)
             raise_verify_error!("Expected a JWT::PQ::CompositeKey, got #{key.class}. " \

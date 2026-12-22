@@ -99,9 +99,6 @@ jwt-pq 0.12.0 and earlier reject `OpenSSL::PKey` keys for `ML-DSA-*`, even with 
 ```ruby
 # Gemfile
 gem "jwt-pq"
-
-# For the deprecated hybrid EdDSA+ML-DSA-* mode only (optional):
-gem "ed25519"
 ```
 
 On the platforms listed under [Precompiled gems](#precompiled-gems), this installs a gem with liboqs
@@ -292,30 +289,6 @@ bytes ships as a breaking change (see [SPEC.md](SPEC.md)). Use plain
 [Composite ML-DSA details](#composite-ml-dsa-details) for the
 construction and the rules on key reuse.
 
-### Hybrid EdDSA + ML-DSA (deprecated)
-
-`EdDSA+ML-DSA-*` is jwt-pq's own format, which no other library
-implements. It is deprecated in favor of the composite algorithms above:
-existing tokens and keys keep working, building a `HybridKey` warns once
-per process, and the format will be removed in a later breaking release.
-See [MIGRATING.md](MIGRATING.md#from-eddsaml-dsa--to-composite-ml-dsa).
-
-Requires the `ed25519` gem. `jwt-eddsa` is not needed (it depends on
-`ed25519`, so an application that already has it is covered).
-
-```ruby
-require "jwt/pq"
-
-hybrid_key = JWT::PQ::HybridKey.generate(:ml_dsa_65)
-
-token = JWT.encode({ sub: "1234" }, hybrid_key, "EdDSA+ML-DSA-65")
-
-# Verify — both Ed25519 and ML-DSA signatures must be valid
-decoded = JWT.decode(token, hybrid_key, true, algorithms: ["EdDSA+ML-DSA-65"])
-```
-
-The hybrid signature is a concatenation of `Ed25519 (64 bytes) || ML-DSA`, stored in the standard JWT signature field. The JWT header includes `"pq_alg": "ML-DSA-65"`.
-
 ### PEM serialization
 
 ```ruby
@@ -447,9 +420,7 @@ payload, = JWT.decode(token, key, true, algorithms: [key.algorithm])
 > 0.6.1 showed that unsafe form; if you copied it, change it.
 >
 > For a `JWT::PQ::CompositeKey`, `key.algorithm` is the composite `alg`
-> (`"ML-DSA-65-ES256"`). For the deprecated `JWT::PQ::HybridKey`, the JWT
-> algorithm is `key.hybrid_algorithm` (`"EdDSA+ML-DSA-65"`);
-> `key.algorithm` returns only the ML-DSA half.
+> (`"ML-DSA-65-ES256"`).
 
 Members are indexed by their RFC 7638 thumbprint (the same value
 `JWK#export` emits as `kid`). Remember to set the `kid` header when
@@ -656,13 +627,13 @@ ML-DSA signatures are much larger than classical ones, and that is the
 main operational difference when adopting them. Measured with this gem
 for a 118-byte claims set and a 43-character `kid`, in bytes:
 
-| `alg` | Signature (base64url) | Token | `Authorization: Bearer` header line | Hybrid `EdDSA+…` token | Public JWK (JSON) |
-|-------|-----------------------|-------|-------------------------------------|------------------------|-------------------|
-| EdDSA or ES256 (for comparison) | 86 | 336 | 358 | | |
-| RS256, 2048-bit (for comparison) | 342 | 592 | 614 | | |
-| ML-DSA-44 | 3,227 | 3,482 | 3,504 | 3,603 | 1,842 |
-| ML-DSA-65 | 4,412 | 4,667 | 4,689 | 4,789 | 2,695 |
-| ML-DSA-87 | 6,170 | 6,425 | 6,447 | 6,546 | 3,548 |
+| `alg` | Signature (base64url) | Token | `Authorization: Bearer` header line | Public JWK (JSON) |
+|-------|-----------------------|-------|-------------------------------------|-------------------|
+| EdDSA or ES256 (for comparison) | 86 | 336 | 358 | |
+| RS256, 2048-bit (for comparison) | 342 | 592 | 614 | |
+| ML-DSA-44 | 3,227 | 3,482 | 3,504 | 1,842 |
+| ML-DSA-65 | 4,412 | 4,667 | 4,689 | 2,695 |
+| ML-DSA-87 | 6,170 | 6,425 | 6,447 | 3,548 |
 
 To estimate your own tokens, take a current token, subtract the length
 of its signature (the part after the last dot) and add the Signature
@@ -671,11 +642,11 @@ the algorithms in the table this is the difference between the two rows
 of the Token column: RS256 with a 2048-bit key to ML-DSA-65 adds 4,075
 bytes. Other key sizes and algorithms (RS256 with a 4096-bit key, ES384,
 PS256) have different signature lengths, so use the general rule for
-those. A hybrid token is about 120 bytes larger than the plain ML-DSA
-one. Every byte of claims costs 4/3 bytes after base64url encoding.
+those. A composite token is about 100 to 150 bytes larger than the plain
+ML-DSA one. Every byte of claims costs 4/3 bytes after base64url encoding.
 
 Where the token travels decides whether it fits. The headroom figures
-below are for plain ML-DSA tokens; subtract about 120 bytes for hybrid.
+below are for plain ML-DSA tokens; subtract 100 to 150 bytes for composite.
 
 - **HTTP headers.** Many servers and proxies cap a single header line at
   8,192 bytes by default (nginx's `large_client_header_buffers` is
@@ -726,26 +697,7 @@ Pin the algorithm on verification, as always: `algorithms: [key.algorithm]`.
 
 ### ECDSA and Ed25519 implementations
 
-ECDSA and Ed25519 both use Ruby's `openssl` extension, on both ML-DSA backends; the `ed25519` gem is not used. The traditional private key lives inside OpenSSL, so `CompositeKey#destroy!` drops it and OpenSSL clears it when the object is garbage collected. If Ruby's OpenSSL has no Ed25519, `ML-DSA-44-Ed25519` raises `JWT::PQ::BackendError`.
-
-## Deprecated hybrid mode details
-
-The deprecated hybrid algorithms (`EdDSA+ML-DSA-{44,65,87}`) provide defense-in-depth: if either algorithm is broken, the other still protects the token.
-
-The `alg` header values follow a `ClassicAlg+PQAlg` convention that is specific to jwt-pq: other JWT libraries do not implement it, so hybrid tokens verify only where the verifier supports this format (jwt-pq, or code written against [SPEC.md](SPEC.md)). The IETF's hybrid format ([`draft-ietf-jose-pq-composite-sigs`](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/)) uses different `alg` names and a different construction, and jwt-pq now implements it as `JWT::PQ::CompositeKey`. The `EdDSA+ML-DSA-*` format does not change while it is deprecated, so existing tokens keep verifying with their existing keys, and it will be removed in a later breaking release.
-
-### Do not reuse the component keys
-
-A hybrid signature is `Ed25519 (64 bytes) || ML-DSA`, and both parts sign the same JWS signing input. Each part is therefore also a valid signature under its own component key. A token cut down to one part is still rejected: by jwt-pq, because under `EdDSA+ML-DSA-*` both parts must verify, and by any plain `EdDSA` or `ML-DSA-*` verifier whose allowed algorithms do not include `EdDSA+ML-DSA-*`, because the signed header still says `EdDSA+ML-DSA-*`. It would pass only a verifier that ignores `alg`, or one that accepts `EdDSA+ML-DSA-*` but checks only one part.
-
-The risk is in trusting a component key by itself. A verifier that accepts plain `EdDSA` or `ML-DSA-*` tokens under that key accepts anything an attacker can forge by breaking that one algorithm, which removes the defense-in-depth the hybrid mode is for. So keep the keys for hybrid tokens only:
-
-- Do not publish or trust the Ed25519 or ML-DSA key of a `HybridKey` as a standalone `EdDSA` or `ML-DSA-*` verification key, in a JWKS or anywhere else.
-- Generate separate keys if you also issue plain `EdDSA` or `ML-DSA-*` tokens.
-- Require a hybrid token for anything that should depend on both signatures. Separate keys stop component-key reuse, but if a plain token grants the same access, an attacker who breaks that one algorithm still gets in.
-- Pin the algorithm on verification: `algorithms: [key.hybrid_algorithm]`.
-
-A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute hybrid verification keys through your own configuration, not by putting `hybrid_key.ml_dsa_key` in a JWKS: there it exports as a plain `ML-DSA-*` key and consumers will trust it as one.
+ECDSA and Ed25519 both use Ruby's `openssl` extension, on both ML-DSA backends. The traditional private key lives inside OpenSSL, so `CompositeKey#destroy!` drops it and OpenSSL clears it when the object is garbage collected. If Ruby's OpenSSL has no Ed25519, `ML-DSA-44-Ed25519` raises `JWT::PQ::BackendError`.
 
 ## Correctness
 
@@ -755,7 +707,7 @@ A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute h
 
 ## Performance
 
-`JWT.encode` and `JWT.decode`, measured with `bench/sign_throughput.rb` and `bench/verify_throughput.rb` (and the hybrid variants) using `benchmark-ips`. Hardware: Apple M4 Max, macOS 26, Ruby 4.0.10, the default backend with the bundled liboqs 0.17.0, OpenSSL 4.1.0 for the traditional half of the composite algorithms, single-threaded. Each figure is the mean of two runs, which differed by about 1% or less.
+`JWT.encode` and `JWT.decode`, measured with `bench/sign_throughput.rb` and `bench/verify_throughput.rb` using `benchmark-ips`. Hardware: Apple M4 Max, macOS 26, Ruby 4.0.10, the default backend with the bundled liboqs 0.17.0, OpenSSL 4.1.0 for the traditional half of the composite algorithms, single-threaded. Each figure is the mean of two runs, which differed by about 1% or less.
 
 | Algorithm | Sign | Verify |
 |---|---|---|
@@ -767,11 +719,10 @@ A `HybridKey` has no JWK form and cannot go in a `JWT::PQ::JWKSet`. Distribute h
 | ML-DSA-65-ES384 | 5,503 ops/s (182 µs) | 3,831 ops/s (261 µs) |
 | ML-DSA-87-ES384 | 4,709 ops/s (212 µs) | 3,503 ops/s (285 µs) |
 | ML-DSA-44-Ed25519 | 13,875 ops/s (72 µs) | 13,540 ops/s (74 µs) |
-| EdDSA+ML-DSA-65 (deprecated) | 10,689 ops/s (94 µs) | 12,005 ops/s (83 µs) |
 
 A composite signature costs its ML-DSA signature plus the traditional one. On this machine P-256 and Ed25519 add about 15 to 20 µs to signing and 35 to 45 µs to verification; P-384 adds about 105 µs to signing and 215 µs to verification, so the `-ES384` algorithms verify more slowly than they sign.
 
-Numbers are illustrative: rerun on your target hardware before capacity planning, with `ALG` set to any algorithm in the table except the deprecated one, for example `ALG=ML-DSA-65-ES256 bundle exec ruby bench/sign_throughput.rb`.
+Numbers are illustrative: rerun on your target hardware before capacity planning, with `ALG` set to any algorithm in the table, for example `ALG=ML-DSA-65-ES256 bundle exec ruby bench/sign_throughput.rb`.
 
 ## Backends
 
@@ -810,8 +761,8 @@ same on both: a key made on one works on the other.
   ```
 
   jwt-pq then builds nothing and needs no build tools, not even `make`. Other gems can still need a compiler:
-  `ffi` on a platform it has no precompiled gem for, the `openssl` gem 4.0 on Ruby 3.2 to 3.4, and the
-  `ed25519` gem for the deprecated hybrid mode.
+  `ffi` on a platform it has no precompiled gem for, and the `openssl` gem 4.0 on Ruby
+  3.2 to 3.4.
 
 - **OpenSSL older than 3.5** (Ubuntu 24.04, Debian 12), on a platform without a precompiled gem: CMake is
   the only way.
@@ -860,11 +811,11 @@ jwt-pq targets the published IETF and NIST specs for JOSE/COSE post-quantum sign
 
 Signatures, public keys, JWKs (public and private), and thumbprints conform to RFC 9964, and PEMs (public and private) to RFC 9881.
 
-See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the composite ML-DSA draft revision jwt-pq follows, the deprecated hybrid-mode convention, and the compatibility policy.
+See [SPEC.md](SPEC.md) for the full tracked-specs table, the known divergences, the composite ML-DSA draft revision jwt-pq follows, and the compatibility policy.
 
 ## Thread safety
 
-`JWT::PQ::Key`, `JWT::PQ::CompositeKey` and `JWT::PQ::HybridKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (composite and hybrid sign also cover both component signatures atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`, `#jwk_thumbprint_uri`) do not take the mutex.
+`JWT::PQ::Key` and `JWT::PQ::CompositeKey` are safe to share across threads for `#sign`, `#verify`, `#destroy!`, and `Key#private_to_pem` (composite sign also covers both component signatures atomically). Each instance carries its own mutex that serializes those operations against each other, so a concurrent `#destroy!` waits for any in-flight signing/verification/PEM export to finish before zeroing the private key material. Read-only exporters on immutable state (`#to_pem`, `#public_key`, `#algorithm`, `#jwk_thumbprint`, `#jwk_thumbprint_uri`) do not take the mutex.
 
 The mutex cost is negligible against ML-DSA signing latency: when the mutex was added, single-threaded ML-DSA-65 throughput stayed within run-to-run noise of the pre-mutex baseline (~7300 sigs/s, about 137 µs per signature, on an i9-9880H). Under MRI the GVL already serializes signing within a single process; the mutex exists to guarantee atomicity against `destroy!`, not to extract parallelism.
 
@@ -872,7 +823,7 @@ The mutex cost is negligible against ML-DSA signing latency: when the mutex was 
 
 ## Algorithm registration
 
-`require "jwt/pq"` registers `ML-DSA-{44,65,87}`, the five composite algorithms and the deprecated `EdDSA+ML-DSA-{44,65,87}` with ruby-jwt via the **public** `JWT::JWA::SigningAlgorithm.register_algorithm` API — this is not a monkey-patch. The registration is idempotent and coexists with other custom algorithms (e.g. `jwt-eddsa`). Load order between `jwt` and `jwt/pq` does not matter. ruby-jwt 3.5.0 and later register `ML-DSA-*` too; jwt-pq takes those names over and hands `OpenSSL::PKey` keys back to ruby-jwt (see [Using both](#using-both)).
+`require "jwt/pq"` registers `ML-DSA-{44,65,87}` and the five composite algorithms with ruby-jwt via the **public** `JWT::JWA::SigningAlgorithm.register_algorithm` API — this is not a monkey-patch. The registration is idempotent and coexists with other custom algorithms (e.g. `jwt-eddsa`). Load order between `jwt` and `jwt/pq` does not matter. ruby-jwt 3.5.0 and later register `ML-DSA-*` too; jwt-pq takes those names over and hands `OpenSSL::PKey` keys back to ruby-jwt (see [Using both](#using-both)).
 
 ## Security
 

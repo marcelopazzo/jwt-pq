@@ -24,10 +24,6 @@ module JWT
     # derive from one another.
     class KeyMismatchError < KeyError; end
 
-    # Raised when an optional runtime dependency (e.g. `ed25519` for hybrid
-    # mode) is needed but not installed.
-    class MissingDependencyError < Error; end
-
     # Raised when a signing operation fails inside liboqs.
     class SignatureError < Error; end
 

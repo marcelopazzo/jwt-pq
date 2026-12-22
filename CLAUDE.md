@@ -7,9 +7,10 @@ not: how to work here, and the mistakes already made once.
 
 ## What this is
 
-A Ruby gem that adds ML-DSA (FIPS 204) signatures to ruby-jwt, plus an
-optional `EdDSA+ML-DSA-*` hybrid. It is a security library published on
-RubyGems, so a wrong error class or a lenient parse is a bug, not a detail.
+A Ruby gem that adds ML-DSA (FIPS 204) signatures to ruby-jwt, plus the
+experimental composite (PQ/T hybrid) algorithms. It is a security library
+published on RubyGems, so a wrong error class or a lenient parse is a bug,
+not a detail.
 
 ## Commands
 
@@ -47,7 +48,8 @@ between 3.x releases.
 - `key.rb`, `pkcs8.rb` (RFC 9881 PEMs), `jwk.rb` (RFC 9964 codec),
   `jwk_akp.rb` (ruby-jwt's JWK API), `jwk_set.rb`, `jwks_loader.rb` (remote
   JWKS with cache, ETag, stale fallback), `jwks_remote_loader.rb` (the
-  `jwks:` callable, `JWKSet.loader`), `hybrid_key.rb`, `algorithms/`.
+  `jwks:` callable, `JWKSet.loader`), `composite.rb` + `composite_key.rb` (composite
+  ML-DSA), `algorithms/`.
 - `ext/jwt/pq/build.rb` downloads and builds the pinned liboqs, or skips it.
   RubyGems runs it through `ext/jwt/pq/Rakefile` (no make, no mkmf), so
   install options are environment variables or rake `VAR=value` arguments;
@@ -84,12 +86,12 @@ Break one of these only with the maintainer's explicit decision.
 - **Rails features do not belong here.** They go in a separate gem.
 - jwt-pq reads and writes its DER and PEM itself (`pkcs8.rb`, `spki.rb`,
   `pem.rb`): do not add a native dependency for it. A C compiler is needed
-  for the liboqs build, not on the OpenSSL backend. Hybrid mode needs only
-  the `ed25519` gem; `jwt-eddsa` is a test dependency.
+  for the liboqs build, not on the OpenSSL backend. `jwt-eddsa`
+  is a test dependency.
 - Supported: Ruby 3.2 and later, ruby-jwt 3.3.1 and later in 3.x (older
-  3.x releases accept a non-numeric `nbf`, GHSA-gp6v-qjfx-hrxc). The hybrid
-  `EdDSA+ML-DSA-*` format is experimental and frozen: it does not change,
-  and a standard composite format would be added under its own `alg` names.
+  3.x releases accept a non-numeric `nbf`, GHSA-gp6v-qjfx-hrxc). The
+  composite algorithms follow one draft revision at a time (`SPEC.md`). The
+  old `EdDSA+ML-DSA-*` format was removed after 0.12.0: do not bring it back.
 
 ## Working rules
 

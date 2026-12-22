@@ -120,57 +120,6 @@ RSpec.describe "JWT::PQ::Key concurrency" do
     end
   end
 
-  describe "JWT::PQ::HybridKey concurrency" do
-    before { skip "ed25519 gem not available" unless defined?(Ed25519) }
-
-    # Hybrid sign is a compound operation (Ed25519 then ML-DSA). Without
-    # a mutex on HybridKey, destroy! could run between the two component
-    # signs, yielding a half-signed failure. With the mutex, either the
-    # hybrid signature is fully formed or the entire call raises.
-    it "serializes hybrid sign against destroy!" do
-      key = JWT::PQ::HybridKey.generate(:ml_dsa_65)
-      ed_verify_key = key.ed25519_verify_key
-      ml_pub = JWT::PQ::Key.from_public_key(:ml_dsa_65, key.ml_dsa_key.public_key)
-
-      results = Queue.new
-      ready = Queue.new
-      signers = Array.new(4) do
-        Thread.new do
-          msg = "msg-#{SecureRandom.hex(4)}"
-          ready << :started
-          50.times do
-            sig = key.sign(msg)
-            results << [:ok, msg, sig]
-          rescue JWT::PQ::KeyError
-            results << [:destroyed]
-            break
-          end
-        end
-      end
-
-      4.times { ready.pop }
-      key.destroy!
-      signers.each(&:join)
-
-      until results.empty?
-        tag, msg, sig = results.pop
-        case tag
-        when :ok
-          # Any returned signature must be fully formed and verifiable
-          # on BOTH halves — the whole point of the mutex is that no
-          # "half-signed" output can leak out of HybridKey#sign.
-          ed_sig = sig.byteslice(0, 64)
-          ml_sig = sig.byteslice(64..)
-          expect { ed_verify_key.verify(ed_sig, msg) }.not_to raise_error
-          expect(ml_pub.verify(msg, ml_sig)).to be true
-        when :destroyed
-          next
-        else raise "unexpected tag #{tag}"
-        end
-      end
-    end
-  end
-
   describe "MlDsa.reset_handles!" do
     it "clears cached handles and the next call rebuilds them", :liboqs do
       JWT::PQ::MlDsa.sign_handle("ML-DSA-65") # warm cache

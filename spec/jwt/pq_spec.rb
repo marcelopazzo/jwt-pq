@@ -30,14 +30,15 @@ RSpec.describe JWT::PQ do
     end
   end
 
-  describe ".hybrid_available?" do
-    it "returns true when ed25519 is available" do
-      expect(described_class.hybrid_available?).to be true
-    end
+  # Removed in 0.13.0. A token under the old name must be refused, never
+  # accepted because one of its two signatures verifies.
+  it "does not verify or issue the removed EdDSA+ML-DSA-* format" do
+    key = JWT::PQ::Key.generate(:ml_dsa_65)
+    input = %w[{"alg":"EdDSA+ML-DSA-65"} {}].map { |part| JWT::Base64.url_encode(part) }.join(".")
+    token = "#{input}.#{JWT::Base64.url_encode(("\0" * 64) + key.sign(input))}"
 
-    it "returns false when ed25519 cannot be required" do
-      allow(described_class).to receive(:require).with("ed25519").and_raise(LoadError)
-      expect(described_class.hybrid_available?).to be false
-    end
+    expect { JWT.decode(token, key, true, algorithms: ["EdDSA+ML-DSA-65"]) }.to raise_error(JWT::DecodeError)
+    expect { JWT.decode(token, key, true, algorithms: ["ML-DSA-65"]) }.to raise_error(JWT::IncorrectAlgorithm)
+    expect { JWT.encode({}, key, "EdDSA+ML-DSA-65") }.to raise_error(JWT::EncodeError)
   end
 end
