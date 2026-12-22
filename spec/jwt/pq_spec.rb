@@ -30,15 +30,19 @@ RSpec.describe JWT::PQ do
     end
   end
 
-  # Removed in 0.13.0. A token under the old name must be refused, never
-  # accepted because one of its two signatures verifies.
-  it "does not verify or issue the removed EdDSA+ML-DSA-* format" do
-    key = JWT::PQ::Key.generate(:ml_dsa_65)
-    input = %w[{"alg":"EdDSA+ML-DSA-65"} {}].map { |part| JWT::Base64.url_encode(part) }.join(".")
-    token = "#{input}.#{JWT::Base64.url_encode(("\0" * 64) + key.sign(input))}"
+  # Removed in 0.13.0. The names themselves must be unknown: a token under
+  # one is refused, never accepted because one of its two signatures verifies.
+  %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].each do |ml_dsa|
+    it "does not verify or issue the removed EdDSA+#{ml_dsa}" do
+      alg = "EdDSA+#{ml_dsa}"
+      key = JWT::PQ::Key.generate(ml_dsa)
+      input = [%({"alg":"#{alg}"}), "{}"].map { |part| JWT::Base64.url_encode(part) }.join(".")
+      token = "#{input}.#{JWT::Base64.url_encode(("\0" * 64) + key.sign(input))}"
 
-    expect { JWT.decode(token, key, true, algorithms: ["EdDSA+ML-DSA-65"]) }.to raise_error(JWT::DecodeError)
-    expect { JWT.decode(token, key, true, algorithms: ["ML-DSA-65"]) }.to raise_error(JWT::IncorrectAlgorithm)
-    expect { JWT.encode({}, key, "EdDSA+ML-DSA-65") }.to raise_error(JWT::EncodeError)
+      [alg, ml_dsa].each do |allowed|
+        expect { JWT.decode(token, key, true, algorithms: [allowed]) }.to raise_error(JWT::IncorrectAlgorithm)
+      end
+      expect { JWT.encode({}, key, alg) }.to raise_error(JWT::EncodeError, /Unsupported signing method/)
+    end
   end
 end
