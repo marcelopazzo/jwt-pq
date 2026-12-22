@@ -60,7 +60,7 @@ To build liboqs yourself instead, install the source gem: `gem install jwt-pq --
 
 ## Cryptographic notes
 
-- ML-DSA operations (keygen, sign, verify) are delegated to liboqs in C or, with the OpenSSL backend, to OpenSSL 3.5+ through Ruby's `openssl` extension. jwt-pq does not reimplement the algorithm. Keys and signatures are the same on both backends.
+- ML-DSA operations (keygen, sign, verify) are delegated to liboqs in C or, with the OpenSSL backend, to OpenSSL 3.5+ through Ruby's `openssl` extension. jwt-pq does not reimplement the algorithm. Keys and signatures are the same on both backends. An `OpenSSL::PKey` key given to `JWT.encode` or `JWT.decode` for `ML-DSA-*` is handled by ruby-jwt 3.5.0 and later, on OpenSSL, not by jwt-pq; the notes below on jwt-pq's keys, `destroy!` included, do not cover it.
 - Private key material is wiped via `#destroy!` on `JWT::PQ::Key` / `JWT::PQ::CompositeKey` / `JWT::PQ::HybridKey`. Private PEM and JWK import and export zero their intermediate buffers of key material.
 - Wiping is best effort, as it must be in Ruby. `destroy!` overwrites in place the private key and seed a key holds. A key that is garbage-collected without `destroy!` has its native secret-key buffer and its seed cleared by finalizers, but not the Ruby String that `private_key` returns: call `destroy!`. jwt-pq cannot reach:
   - copies the application holds, such as a JWK Hash, its JSON, a PEM String or a value returned by `Key#seed`;
