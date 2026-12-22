@@ -30,14 +30,19 @@ RSpec.describe JWT::PQ do
     end
   end
 
-  describe ".hybrid_available?" do
-    it "returns true when ed25519 is available" do
-      expect(described_class.hybrid_available?).to be true
-    end
+  # Removed in 0.13.0. The names themselves must be unknown: a token under
+  # one is refused, never accepted because one of its two signatures verifies.
+  %w[ML-DSA-44 ML-DSA-65 ML-DSA-87].each do |ml_dsa|
+    it "does not verify or issue the removed EdDSA+#{ml_dsa}" do
+      alg = "EdDSA+#{ml_dsa}"
+      key = JWT::PQ::Key.generate(ml_dsa)
+      input = [%({"alg":"#{alg}"}), "{}"].map { |part| JWT::Base64.url_encode(part) }.join(".")
+      token = "#{input}.#{JWT::Base64.url_encode(("\0" * 64) + key.sign(input))}"
 
-    it "returns false when ed25519 cannot be required" do
-      allow(described_class).to receive(:require).with("ed25519").and_raise(LoadError)
-      expect(described_class.hybrid_available?).to be false
+      [alg, ml_dsa].each do |allowed|
+        expect { JWT.decode(token, key, true, algorithms: [allowed]) }.to raise_error(JWT::IncorrectAlgorithm)
+      end
+      expect { JWT.encode({}, key, alg) }.to raise_error(JWT::EncodeError, /Unsupported signing method/)
     end
   end
 end

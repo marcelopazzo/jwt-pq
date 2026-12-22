@@ -27,14 +27,14 @@ You should receive an acknowledgement within **72 hours**. A fix or mitigation p
 
 In scope:
 
-- Signature forgery, key recovery, or authentication bypass in `JWT::PQ::Key`, `JWT::PQ::CompositeKey`, `JWT::PQ::HybridKey`, or the JWT algorithm adapters
+- Signature forgery, key recovery, or authentication bypass in `JWT::PQ::Key`, `JWT::PQ::CompositeKey`, or the JWT algorithm adapters
 - JWK/PEM parsers accepting malformed input in a way that leaks private key material or enables forgery
 - Memory safety issues in the FFI layer (e.g. out-of-bounds reads through user-controlled inputs)
 
 Out of scope (report upstream):
 
 - Vulnerabilities in [liboqs](https://github.com/open-quantum-safe/liboqs) itself — report to the liboqs maintainers
-- Vulnerabilities in [ruby-jwt](https://github.com/jwt/ruby-jwt) or [ed25519](https://github.com/RubyCrypto/ed25519) — report to those projects
+- Vulnerabilities in [ruby-jwt](https://github.com/jwt/ruby-jwt) — report to that project
 
 ## Upstream liboqs advisories
 
@@ -61,7 +61,7 @@ To build liboqs yourself instead, install the source gem: `gem install jwt-pq --
 ## Cryptographic notes
 
 - ML-DSA operations (keygen, sign, verify) are delegated to liboqs in C or, with the OpenSSL backend, to OpenSSL 3.5+ through Ruby's `openssl` extension. jwt-pq does not reimplement the algorithm. Keys and signatures are the same on both backends. An `OpenSSL::PKey` key given to `JWT.encode` or `JWT.decode` for `ML-DSA-*` is handled by ruby-jwt 3.5.0 and later, on OpenSSL, not by jwt-pq; the notes below on jwt-pq's keys, `destroy!` included, do not cover it.
-- Private key material is wiped via `#destroy!` on `JWT::PQ::Key` / `JWT::PQ::CompositeKey` / `JWT::PQ::HybridKey`. Private PEM and JWK import and export zero their intermediate buffers of key material.
+- Private key material is wiped via `#destroy!` on `JWT::PQ::Key` / `JWT::PQ::CompositeKey`. Private PEM and JWK import and export zero their intermediate buffers of key material.
 - Wiping is best effort, as it must be in Ruby. `destroy!` overwrites in place the private key and seed a key holds. A key that is garbage-collected without `destroy!` has its native secret-key buffer and its seed cleared by finalizers, but not the Ruby String that `private_key` returns: call `destroy!`. jwt-pq cannot reach:
   - copies the application holds, such as a JWK Hash, its JSON, a PEM String or a value returned by `Key#seed`;
   - intermediate copies made by Ruby's standard library, such as the Base64 decoding of a JWK's `priv`;
@@ -78,4 +78,3 @@ To build liboqs yourself instead, install the source gem: `gem install jwt-pq --
 - Key generation draws its 32-byte seed from Ruby's `SecureRandom` (the system CSPRNG) and expands it with the backend; signing randomness comes from the backend's RNG (liboqs' or OpenSSL's, both seeded from the system CSPRNG). With a liboqs that cannot derive keys from a seed, key generation uses liboqs' RNG as well.
 - The composite algorithms (`ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`) follow `draft-ietf-jose-pq-composite-sigs` revision 07 and are experimental: the draft is not an RFC, and a later revision may change the format. Both component signatures must verify, and both are always checked. Each component signs a message representative that starts with a fixed prefix and the algorithm's label, and the ML-DSA component uses the label as its context string, so it does not verify as a plain `ML-DSA-*` signature. The traditional component still verifies as a plain `ES256`, `ES384` or `EdDSA` signature over that representative, so the draft forbids using a component key anywhere else: `CompositeKey.generate` makes both keys new and a `CompositeKey` does not expose them. A private composite JWK you import is trusted to follow that rule; jwt-pq cannot tell whether its components are used elsewhere. The ECDSA combinations are not strongly unforgeable (ECDSA signatures are malleable), so do not use a composite signature value, or a hash of the token, as a unique identifier: use a signed claim such as `jti`.
 - For the traditional component (ECDSA or Ed25519), composite keys use Ruby's `openssl` extension on both ML-DSA backends. That private key lives inside OpenSSL, as described above for the OpenSSL backend: `destroy!` drops jwt-pq's reference and OpenSSL clears the key when the object is freed. jwt-pq parses the ECDSA encodings itself before OpenSSL sees them and rejects any that is not the exact form the draft requires (a non-minimal DER signature, an `ECPrivateKey` with other fields, a compressed point). Ed25519 keys and signatures are checked for size and then verified by OpenSSL. If Ruby's OpenSSL has no Ed25519, `ML-DSA-44-Ed25519` raises `BackendError`; it is never reported as a failed verification.
-- The deprecated hybrid `EdDSA+ML-DSA-*` signature is a concatenation of an Ed25519 and an ML-DSA signature over the same JWS signing input, so each part is also a valid signature under its component key. The signed header still carries the hybrid `alg`, so a token cut down to one part passes only a verifier that ignores `alg`, or one that accepts the hybrid `alg` but checks only one part; jwt-pq requires both parts to verify. The component keys of a `JWT::PQ::HybridKey` must not be trusted on their own for plain `EdDSA` or `ML-DSA-*` verification: a verifier that does so accepts tokens forged by breaking that one algorithm. See "Do not reuse the component keys" in the README.

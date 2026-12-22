@@ -126,7 +126,6 @@ RSpec.describe JWT::PQ::CompositeKey do
 
     it "makes ML-DSA-44-Ed25519 keys without the ed25519 gem" do
       hide_const("Ed25519")
-      allow(JWT::PQ).to receive(:hybrid_available?).and_raise("the ed25519 gem must not be consulted")
       key = described_class.generate("ML-DSA-44-Ed25519")
       expect(key.verify("m", key.sign("m"))).to be(true)
     end
@@ -408,11 +407,6 @@ RSpec.describe JWT::PQ::CompositeKey do
       it "is not verified by the ML-DSA algorithm of its parameter set" do
         plain = JWT::JWA.resolve("ML-DSA-65")
         expect(plain.verify(data: "data", signature: signature, verification_key: key)).to be(false)
-      end
-
-      it "returns false for a HybridKey" do
-        hybrid = JWT::PQ::HybridKey.generate(:ml_dsa_65)
-        expect(jwa.verify(data: "data", signature: signature, verification_key: hybrid)).to be(false)
       end
     end
 

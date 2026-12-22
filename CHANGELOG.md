@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the `EdDSA+ML-DSA-*` hybrid format, jwt-pq's own, deprecated in 0.12.0: the algorithms `EdDSA+ML-DSA-44`, `EdDSA+ML-DSA-65` and `EdDSA+ML-DSA-87`, `JWT::PQ::HybridKey`, `JWT::PQ.hybrid_available?` and `JWT::PQ::MissingDependencyError`. Tokens signed with it no longer verify: move to the composite algorithms (`JWT::PQ::CompositeKey`) on 0.12.x, which has both formats, before upgrading (see `MIGRATING.md`). jwt-pq no longer uses the `ed25519` gem (#89)
+
 ### Fixed
 
 - `ML-DSA-*` tokens can be signed and verified with `OpenSSL::PKey` keys, and JWKs made from them, when ruby-jwt has its own ML-DSA (3.5.0 and later). jwt-pq registers the same algorithm names, so requiring it made those keys fail with "Expected a JWT::PQ::Key"; it now hands them to ruby-jwt. `JWT::PQ::Key` keys keep using jwt-pq's backend. A key of another parameter set fails with `JWT::VerificationError`, not ruby-jwt's `JWT::IncorrectAlgorithm`. The README says what ruby-jwt offers on its own and how to use the two together (#146)

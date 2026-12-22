@@ -17,8 +17,6 @@ require_relative "pq/jwk_akp"
 require_relative "pq/jwk_set"
 require_relative "pq/jwks_loader"
 require_relative "pq/jwks_remote_loader"
-require_relative "pq/hybrid_key"
-require_relative "pq/algorithms/hybrid_eddsa"
 require_relative "pq/algorithms/composite"
 
 JWT::PQ::Backend.warn_about_unknown_name
@@ -30,8 +28,7 @@ module JWT
   # `ML-DSA-65`, and `ML-DSA-87`, plus the experimental PQ/T hybrid
   # algorithms of draft-ietf-jose-pq-composite-sigs (`ML-DSA-44-ES256`,
   # `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384` and
-  # `ML-DSA-44-Ed25519`, see {CompositeKey}). The older `EdDSA+ML-DSA-*`
-  # hybrid ({HybridKey}), jwt-pq's own format, is deprecated.
+  # `ML-DSA-44-Ed25519`, see {CompositeKey}).
   #
   # @example Encode a JWT with ML-DSA-65
   #   key = JWT::PQ::Key.generate(:ml_dsa_65)
@@ -43,23 +40,6 @@ module JWT
   # @see https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf FIPS 204 (ML-DSA)
   # @see https://datatracker.ietf.org/doc/rfc9964/ RFC 9964 (ML-DSA for JOSE and COSE)
   module PQ
-    # Whether the `ed25519` (or `jwt-eddsa`) gem is available for the
-    # deprecated hybrid mode.
-    #
-    # Hybrid `EdDSA+ML-DSA-*` algorithms ({HybridKey}) require the
-    # `ed25519` gem at runtime. This method probes for it without
-    # raising, so callers can decide whether to offer hybrid options. The
-    # composite algorithms ({CompositeKey}), `ML-DSA-44-Ed25519` included,
-    # do not need the gem.
-    #
-    # @return [Boolean] true when `ed25519` can be required, false otherwise.
-    def self.hybrid_available?
-      require "ed25519"
-      true
-    rescue LoadError
-      false
-    end
-
     # Whether the active backend can derive ML-DSA keys from a 32-byte
     # seed. Check it on either backend:
     #

@@ -77,31 +77,15 @@ algorithms (revision 04 moved ECDSA to DER encodings; revisions 06 and
 07 changed the list). A later revision may do so again, without
 changing the `alg` names: see rule 5 of the compatibility policy.
 
-## Deprecated hybrid mode (`EdDSA+ML-DSA-*`)
+## Removed: `EdDSA+ML-DSA-*`
 
-The hybrid mode (`EdDSA+ML-DSA-*`) is jwt-pq's own convention —
-concatenated `Ed25519 || ML-DSA` signatures with a `pq_alg` header for
-cross-impl disambiguation. It is **not** an IETF format, and it is not
-an earlier revision of the composite draft: the `alg` names, the
-component order, what each component signs and the key format all
-differ. Tokens signed with `EdDSA+ML-DSA-*` verify only where the
-verifier implements this format (jwt-pq does; other JWT libraries do
-not). It is **deprecated since 0.12.0** in favor of the composite
-algorithms above. Its format does not change, existing tokens keep
-verifying with their existing keys, and it will be removed in a later
-breaking release (see the compatibility policy below).
-
-The two halves of a hybrid signature sign the same JWS signing input,
-so each half is also a valid signature under its component key. The
-signed header still carries the hybrid `alg`. A token cut down to one
-half is therefore rejected by a plain `EdDSA` or `ML-DSA-*` verifier
-that does not allow the hybrid `alg`, and by a hybrid verifier that
-requires both halves to verify, as jwt-pq does. It passes only a
-verifier that ignores `alg`, or one that accepts the hybrid `alg` but
-checks only one half. The
-component keys of a `HybridKey` must still not be trusted on their own
-for plain `EdDSA` or `ML-DSA-*`: a verifier that does so accepts tokens
-forged by breaking that one algorithm.
+jwt-pq up to 0.12.x also implemented `EdDSA+ML-DSA-*`, its own hybrid
+format, which was never an IETF format. It was deprecated in 0.12.0 and
+removed in 0.13.0; tokens signed with it no longer verify. The format is
+described in the
+[SPEC.md of 0.12.0](https://github.com/marcelopazzo/jwt-pq/blob/v0.12.0/SPEC.md),
+and [MIGRATING.md](MIGRATING.md#from-eddsaml-dsa--to-composite-ml-dsa)
+has the steps to the composite algorithms above.
 
 ## What matches the specs
 
@@ -153,9 +137,8 @@ that introduced it.
 
 The ML-DSA wire format is now fixed by RFC 9964, so the `alg`, `kty`,
 and `pub` values jwt-pq emits are stable. Changes are still expected in
-the composite ML-DSA algorithms, which follow a draft, and the
-deprecated `EdDSA+ML-DSA-*` mode will be removed. Our policy for those
-changes:
+the composite ML-DSA algorithms, which follow a draft. Our policy for
+those changes:
 
 1. **Pre-1.0 (current).** A breaking change in a tracked draft that requires
    a wire-format change — renamed `kty`, renamed `alg`, field moved to
@@ -195,15 +178,6 @@ changes:
    apart, and tokens signed under the old revision stop verifying.
    Keep composite tokens short-lived, and upgrade issuers and verifiers
    together.
-
-6. **Deprecated hybrid mode.** Rule 4 does not apply to
-   `EdDSA+ML-DSA-*`: it is jwt-pq's own format, not an earlier revision
-   of `draft-ietf-jose-pq-composite-sigs`, so it is never renamed or
-   re-encoded. It is deprecated since 0.12.0, the release that added the
-   draft's algorithms under their own `alg` names. Throughout the
-   deprecation, existing hybrid tokens keep verifying with their
-   existing keys. Support is removed no earlier than the next breaking
-   release after the deprecation: a minor pre-1.0, a major post-1.0.
 
 ## Reporting divergences
 
