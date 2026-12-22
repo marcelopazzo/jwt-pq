@@ -283,6 +283,11 @@ higher parameter set, there is no composite for it; consider plain
 5. Upgrade to 0.13.0 or later. Drop the `ed25519` gem from your Gemfile
    if nothing else uses it.
 
+While hybrid tokens are still accepted, keep following the
+[key-reuse rules of 0.12.0](https://github.com/marcelopazzo/jwt-pq/blob/v0.12.0/README.md#do-not-reuse-the-component-keys):
+do not trust the Ed25519 or ML-DSA key of a `HybridKey` on its own for
+plain `EdDSA` or `ML-DSA-*` tokens.
+
 The composite header has no `pq_alg` member, and the signature is the
 ML-DSA signature first, then the traditional one.
 
