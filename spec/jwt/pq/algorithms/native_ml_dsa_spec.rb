@@ -43,6 +43,12 @@ RSpec.describe JWT::PQ::Algorithms::MlDsa do
       expect { JWT.decode(token, public_pkey, true, algorithms: ["ML-DSA-65"]) }.to raise_error(JWT::VerificationError)
     end
 
+    it "returns false, not an error, for a bad signature when another parameter set is allowed too" do
+      token = JWT::EncodedToken.new(JWT.encode(payload, OpenSSL::PKey.generate_key("ML-DSA-65"), "ML-DSA-65"))
+
+      expect(token.valid_signature?(algorithm: %w[ML-DSA-44 ML-DSA-65], key: public_pkey)).to be(false)
+    end
+
     it "does not sign with a key of another parameter set, or a public key" do
       expect { JWT.encode(payload, pkey, "ML-DSA-44") }.to raise_error(JWT::EncodeError, /ML-DSA-65/)
       expect { JWT.encode(payload, public_pkey, "ML-DSA-65") }.to raise_error(JWT::EncodeError, /not a private key/)

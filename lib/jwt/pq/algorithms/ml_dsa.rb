@@ -31,8 +31,9 @@ module JWT
         end
 
         def verify(data:, signature:, verification_key:)
-          native = native_for(verification_key)
-          return native.verify(data: data, signature: signature, verification_key: verification_key) if native
+          if (native = native_for(verification_key))
+            return verify_natively(native, data: data, signature: signature, verification_key: verification_key)
+          end
 
           verification_key = unwrap_verification_key(verification_key)
           # A composite key is an AKP key too, but for another algorithm.
@@ -73,6 +74,15 @@ module JWT
         # are subclasses, and keep our error, which names JWT::PQ::Key.
         def native_for(key)
           ::JWT::JWA::MlDsa.new(alg) if key.instance_of?(::OpenSSL::PKey::PKey) && defined?(::JWT::JWA::MlDsa)
+        end
+
+        # ruby-jwt raises for a key of another parameter set. False, as for
+        # a JWT::PQ::Key (see #verify): with several allowed algorithms, the
+        # error would hide that the signature is simply not valid.
+        def verify_natively(native, **)
+          native.verify(**)
+        rescue ::JWT::IncorrectAlgorithm
+          false
         end
 
         # ruby-jwt before 3.2 hands JWK objects to the algorithm as they
