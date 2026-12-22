@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ML-DSA-*` tokens can be signed and verified with `OpenSSL::PKey` keys, and JWKs made from them, when ruby-jwt has its own ML-DSA (3.5.0 and later). jwt-pq registers the same algorithm names, so requiring it made those keys fail with "Expected a JWT::PQ::Key"; it now hands them to ruby-jwt. `JWT::PQ::Key` keys keep using jwt-pq's backend. A key of another parameter set fails with `JWT::VerificationError`, not ruby-jwt's `JWT::IncorrectAlgorithm`. The README says what ruby-jwt offers on its own and how to use the two together (#146)
 
+### Dependencies
+
+- **Breaking:** requires ruby-jwt 3.3.1 or later (`jwt ~> 3.3, >= 3.3.1`, was `~> 3.2`). Earlier 3.x releases are affected by [GHSA-gp6v-qjfx-hrxc](https://github.com/jwt/ruby-jwt/security/advisories/GHSA-gp6v-qjfx-hrxc) (low): `JWT.decode` accepts a token whose `nbf` is not a number, ML-DSA tokens included. ruby-jwt 3.3 also reorganized its error classes; see its `UPGRADING.md` (#148)
+
 ## [0.12.0] - 2026-12-11
 
 ### Added
